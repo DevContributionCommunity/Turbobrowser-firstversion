@@ -1,0 +1,6 @@
+{
+  "name": "TurboBrowser",
+  "description": "Custom multi-tab Android WebView browser studio with interactive mobile preview, speed dial manager, and GitHub Actions APK builder.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

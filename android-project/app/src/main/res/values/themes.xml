@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.TurboBrowser" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/tb_accent</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="android:windowBackground">@color/tb_background</item>
+        <item name="android:statusBarColor">@color/tb_surface</item>
+        <item name="android:navigationBarColor">@color/tb_surface</item>
+    </style>
+</resources>
