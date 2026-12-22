@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -99,11 +99,78 @@ export function MobileBrowserFrame({
   const [newSiteName, setNewSiteName] = useState('');
   const [newSiteUrl, setNewSiteUrl] = useState('');
   const [logoFailed, setLogoFailed] = useState(false);
+  const [isHoldingTabs, setIsHoldingTabs] = useState(false);
+
+  const holdTimerRef = useRef<number | null>(null);
+  const holdTriggeredRef = useRef(false);
+  const dockSwipeStartXRef = useRef<number | null>(null);
+  const carouselRef = useRef<HTMLDivElement | null>(null);
 
   const hasUrl = Boolean(activeTab.url);
   const canGoBack = hasUrl && (activeTab.historyIndex > 0 || activeTab.historyStack.length > 0);
   const canGoForward = activeTab.historyIndex < activeTab.historyStack.length - 1;
   const isCurrentBookmarked = hasUrl && bookmarks.some((b) => b.url === activeTab.url);
+
+  useEffect(() => {
+    if (sheet === 'tabs' && carouselRef.current) {
+      const targetEl = carouselRef.current.querySelector<HTMLElement>(
+        `[data-tab-card="${activeTab.id}"]`
+      );
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+      }
+    }
+  }, [sheet, activeTab.id]);
+
+  useEffect(() => {
+    return () => {
+      if (holdTimerRef.current) window.clearTimeout(holdTimerRef.current);
+    };
+  }, []);
+
+  const clearHoldTimer = () => {
+    if (holdTimerRef.current) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    setIsHoldingTabs(false);
+  };
+
+  const handleTabsPointerDown = () => {
+    holdTriggeredRef.current = false;
+    setIsHoldingTabs(true);
+    holdTimerRef.current = window.setTimeout(() => {
+      holdTriggeredRef.current = true;
+      setIsHoldingTabs(false);
+      setSheet('tabs');
+    }, 380);
+  };
+
+  const handleTabsPointerUp = () => {
+    const alreadyOpened = holdTriggeredRef.current;
+    clearHoldTimer();
+    if (!alreadyOpened) {
+      setSheet((prev) => (prev === 'tabs' ? 'none' : 'tabs'));
+    }
+  };
+
+  const handleDockPointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    dockSwipeStartXRef.current = e.clientX;
+  };
+
+  const handleDockPointerUp = (e: React.PointerEvent<HTMLElement>) => {
+    if (dockSwipeStartXRef.current === null) return;
+    const deltaX = e.clientX - dockSwipeStartXRef.current;
+    dockSwipeStartXRef.current = null;
+    if (Math.abs(deltaX) > 60 && tabs.length > 1) {
+      const currentIdx = tabs.findIndex((t) => t.id === activeTab.id);
+      const nextIdx =
+        deltaX < 0
+          ? (currentIdx + 1) % tabs.length
+          : (currentIdx - 1 + tabs.length) % tabs.length;
+      onSwitchTab(tabs[nextIdx].id);
+    }
+  };
 
   const filteredHistory = useMemo(() => {
     const q = historyFilter.trim().toLowerCase();
@@ -454,8 +521,204 @@ export function MobileBrowserFrame({
           )}
         </div>
 
-        {/* In-Phone Bottom Sheets */}
-        {sheet !== 'none' && (
+        {/* Full-Screen Android Recent-Apps Style Horizontal Tab Carousel */}
+        {sheet === 'tabs' && (
+          <div className="absolute inset-0 z-30 flex flex-col justify-between bg-[#0B0F17]/85 py-6 backdrop-blur-xl">
+            {/* Top Bar */}
+            <div className="flex items-center justify-between px-5">
+              <h3 className="font-display text-base font-bold text-white tabular-nums">
+                Open Tabs ({tabs.length})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setSheet('none')}
+                className="rounded-lg px-2.5 py-1.5 text-xs font-semibold hover:bg-white/10"
+                style={accentStyle}
+              >
+                Done
+              </button>
+            </div>
+
+            {/* Horizontal Snapping Card Carousel with Peeking Neighbors */}
+            <div
+              ref={carouselRef}
+              className="flex flex-1 snap-x snap-mandatory items-center gap-4 overflow-x-auto px-11 py-4"
+            >
+              {tabs.map((tab) => {
+                const isActive = tab.id === activeTab.id;
+                const badgeColor = tab.isIncognito ? '#7C3AED' : config.accentColor;
+                const host = tab.url ? getDisplayHost(tab.url) : 'Speed Dial Home';
+
+                return (
+                  <div
+                    key={tab.id}
+                    data-tab-card={tab.id}
+                    className={`flex h-full max-h-[430px] w-[262px] shrink-0 snap-center flex-col transition-transform duration-200 ${
+                      isActive ? 'scale-100 opacity-100' : 'scale-[0.93] opacity-85 hover:opacity-100'
+                    }`}
+                  >
+                    {/* Header Above Card: Favicon Badge + Title + Close X */}
+                    <div className="mb-2.5 flex items-center gap-2.5 px-1">
+                      <span
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold text-white shadow-sm"
+                        style={{ backgroundColor: badgeColor }}
+                      >
+                        {tab.isIncognito ? <EyeOff className="h-3.5 w-3.5" /> : (tab.title.trim().charAt(0).toUpperCase() || 'T')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSwitchTab(tab.id);
+                          setSheet('none');
+                        }}
+                        className="min-w-0 flex-1 truncate text-left text-sm font-semibold text-white"
+                      >
+                        {tab.isIncognito ? `Private · ${tab.title}` : tab.title}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onCloseTab(tab.id)}
+                        aria-label={`Close ${tab.title}`}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-300 transition-colors hover:bg-white/15 hover:text-white"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    {/* Tall Rounded Live Preview Card */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSwitchTab(tab.id);
+                        setSheet('none');
+                      }}
+                      style={{ borderColor: isActive ? badgeColor : 'rgba(148,163,184,0.28)' }}
+                      className="flex flex-1 flex-col overflow-hidden rounded-[24px] border-2 bg-[#131A26] text-left shadow-2xl shadow-black/50 transition-transform active:scale-[0.98]"
+                    >
+                      {/* Miniature Address Chrome */}
+                      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-slate-800 bg-[#0B0F17] px-3.5">
+                        <Lock className="h-3 w-3 shrink-0 text-emerald-400" />
+                        <span className="truncate font-mono text-[10.5px] text-slate-300">
+                          {host}
+                        </span>
+                      </div>
+
+                      {/* Card Body Miniature */}
+                      {tab.url ? (
+                        <div className="flex flex-1 flex-col justify-between p-4">
+                          <div className="space-y-3">
+                            <div
+                              className="inline-flex h-11 w-11 items-center justify-center rounded-2xl text-lg font-bold text-white"
+                              style={{ backgroundColor: badgeColor }}
+                            >
+                              {deriveTitleFromUrl(tab.url).charAt(0).toUpperCase()}
+                            </div>
+                            <div className="font-display text-lg font-bold leading-snug text-white line-clamp-2">
+                              {tab.title}
+                            </div>
+                            <div className="space-y-2 pt-1">
+                              <div className="h-2.5 w-full rounded bg-slate-800" />
+                              <div className="h-2.5 w-5/6 rounded bg-slate-800" />
+                              <div className="h-2.5 w-2/3 rounded bg-slate-800/80" />
+                            </div>
+                          </div>
+                          <div className="space-y-2 border-t border-slate-800/90 pt-3">
+                            <div className="h-14 w-full rounded-xl bg-[#1B2434]" />
+                            <div className="flex items-center justify-between text-[10.5px] text-slate-400">
+                              <span>Tap to switch instantly</span>
+                              <span className="font-mono">{tab.isDesktopMode ? 'Desktop' : 'Mobile'}</span>
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex flex-1 flex-col items-center justify-center p-5 text-center">
+                          <div className="mb-3 h-12 w-12 overflow-hidden rounded-xl shadow-md">
+                            {!logoFailed ? (
+                              <img
+                                src={LOGO_SRC}
+                                alt=""
+                                referrerPolicy="no-referrer"
+                                className="h-full w-full scale-[1.2] object-cover"
+                              />
+                            ) : (
+                              <div
+                                className="flex h-full w-full items-center justify-center font-bold text-white"
+                                style={{ backgroundColor: badgeColor }}
+                              >
+                                T
+                              </div>
+                            )}
+                          </div>
+                          <div className="font-display text-sm font-bold text-white">
+                            {config.appName.trim() || 'TurboBrowser'}
+                          </div>
+                          <div className="mt-1 text-[11px] text-slate-400">
+                            {tab.isIncognito ? 'Private session' : `${quickSites.length} Speed Dial sites`}
+                          </div>
+                          <div className="mt-5 grid w-full grid-cols-4 gap-2">
+                            {quickSites.slice(0, 8).map((s) => (
+                              <div
+                                key={s.id}
+                                className="flex h-9 items-center justify-center rounded-xl text-[11px] font-bold text-white"
+                                style={{ backgroundColor: s.accent }}
+                              >
+                                {s.name.charAt(0).toUpperCase()}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Bottom Floating Action Row matching Android Recents */}
+            <div className="flex items-center justify-center gap-5 px-6 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onCreateTab('', true);
+                  setSheet('none');
+                }}
+                className="flex h-11 min-w-[86px] items-center justify-center gap-1.5 rounded-full border border-violet-400/40 bg-violet-600/25 px-4 text-xs font-semibold text-violet-100 transition-colors hover:bg-violet-600/40"
+              >
+                <EyeOff className="h-3.5 w-3.5" />
+                <span>Private</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onCloseAllTabs();
+                  setSheet('none');
+                }}
+                aria-label="Close all tabs"
+                title="Close all tabs"
+                className="flex h-14 w-14 items-center justify-center rounded-full border border-white/25 bg-white/20 text-white shadow-xl backdrop-blur-md transition-transform hover:scale-105 hover:bg-white/30 active:scale-95"
+              >
+                <X className="h-6 w-6" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onCreateTab('', false);
+                  setSheet('none');
+                }}
+                style={accentBgStyle}
+                className="flex h-11 min-w-[86px] items-center justify-center gap-1 rounded-full px-4 text-xs font-semibold text-white shadow-lg transition-transform hover:opacity-95 active:scale-95"
+              >
+                <Plus className="h-4 w-4" />
+                <span>New</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* In-Phone Bottom Sheets (Menu / Bookmarks / History / Add Site) */}
+        {sheet !== 'none' && sheet !== 'tabs' && (
           <div className="absolute inset-0 z-20 flex flex-col justify-end bg-black/50 backdrop-blur-[2px]">
             <button
               type="button"
@@ -465,106 +728,6 @@ export function MobileBrowserFrame({
             />
             <div className="max-h-[78%] overflow-y-auto rounded-t-3xl border-t border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
               <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-700" />
-
-              {sheet === 'tabs' && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white tabular-nums">
-                      Open Tabs ({tabs.length})
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onCloseAllTabs();
-                        setSheet('none');
-                      }}
-                      className="text-xs font-medium text-red-500 hover:underline"
-                    >
-                      Close all
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {tabs.map((tab) => {
-                      const isActive = tab.id === activeTab.id;
-                      return (
-                        <div
-                          key={tab.id}
-                          style={isActive ? { borderColor: config.accentColor } : undefined}
-                          className={`relative flex h-24 flex-col justify-between rounded-2xl border p-3 transition-colors ${
-                            isActive
-                              ? 'bg-blue-50/50 dark:bg-[#1B2434]'
-                              : 'border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-[#0B0F17]'
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onSwitchTab(tab.id);
-                                setSheet('none');
-                              }}
-                              className="min-w-0 flex-1 text-left"
-                            >
-                              <div className="flex items-center gap-1 text-[10.5px] text-slate-500 dark:text-slate-400">
-                                {tab.isIncognito ? <EyeOff className="h-3 w-3 text-violet-400" /> : <Globe className="h-3 w-3" />}
-                                <span className="truncate">{tab.isIncognito ? 'Private' : 'Tab'}</span>
-                              </div>
-                              <div className="mt-1 truncate text-xs font-semibold text-slate-900 dark:text-white">
-                                {tab.title}
-                              </div>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onCloseTab(tab.id)}
-                              aria-label={`Close ${tab.title}`}
-                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-200 hover:text-slate-800 dark:hover:bg-slate-700 dark:hover:text-white"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onSwitchTab(tab.id);
-                              setSheet('none');
-                            }}
-                            className="truncate text-left font-mono text-[10px] text-slate-500 dark:text-slate-400"
-                          >
-                            {tab.url ? getDisplayHost(tab.url) : 'Speed Dial Home'}
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onCreateTab('', false);
-                        setSheet('none');
-                      }}
-                      style={accentBgStyle}
-                      className="flex h-11 items-center justify-center gap-1.5 rounded-xl text-xs font-semibold text-white"
-                    >
-                      <Plus className="h-4 w-4" />
-                      <span>New Tab</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onCreateTab('', true);
-                        setSheet('none');
-                      }}
-                      className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-violet-600 text-xs font-semibold text-white"
-                    >
-                      <EyeOff className="h-4 w-4" />
-                      <span>Private Tab</span>
-                    </button>
-                  </div>
-                </div>
-              )}
 
               {sheet === 'menu' && (
                 <div className="space-y-1.5">
@@ -816,17 +979,22 @@ export function MobileBrowserFrame({
           </div>
         )}
 
-        {/* Bottom Thumb-Zone Navigation Bar (44px+ hitboxes) */}
+        {/* Redesigned Bottom Thumb-Zone Navigation Dock (Tap, Hold for Recents, Swipe left/right to switch) */}
         <nav
           aria-label="Browser navigation"
-          className="grid h-14 shrink-0 grid-cols-5 items-center border-t border-slate-200 bg-white px-1 dark:border-slate-800 dark:bg-[#131A26]"
+          onPointerDown={handleDockPointerDown}
+          onPointerUp={handleDockPointerUp}
+          onPointerCancel={() => {
+            dockSwipeStartXRef.current = null;
+          }}
+          className="grid h-16 shrink-0 grid-cols-5 items-center border-t border-slate-200 bg-white px-2 dark:border-slate-800 dark:bg-[#131A26]"
         >
           <button
             type="button"
             onClick={onBack}
             disabled={!canGoBack}
             aria-label="Back"
-            className="flex h-full min-h-[44px] items-center justify-center text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-30 dark:text-slate-200 dark:hover:bg-slate-800"
+            className="flex h-11 items-center justify-center rounded-xl text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-30 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <ArrowLeft className="h-5 w-5" />
           </button>
@@ -835,42 +1003,58 @@ export function MobileBrowserFrame({
             onClick={onForward}
             disabled={!canGoForward}
             aria-label="Forward"
-            className="flex h-full min-h-[44px] items-center justify-center text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-30 dark:text-slate-200 dark:hover:bg-slate-800"
+            className="flex h-11 items-center justify-center rounded-xl text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-30 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <ArrowRight className="h-5 w-5" />
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              onCreateTab('', false);
-              setSheet('none');
-            }}
-            aria-label="New tab"
-            className="flex h-full min-h-[44px] items-center justify-center transition-colors hover:bg-slate-100 dark:hover:bg-slate-800"
-            style={accentStyle}
-          >
-            <Plus className="h-5.5 w-5.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setSheet(sheet === 'tabs' ? 'none' : 'tabs')}
-            aria-label={`Tabs switcher, ${tabs.length} open`}
-            className="flex h-full min-h-[44px] items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <span className="flex h-6 w-6 items-center justify-center rounded-md border-[1.75px] border-slate-700 text-[11px] font-bold text-slate-800 tabular-nums dark:border-slate-300 dark:text-slate-100">
-              {tabs.length}
-            </span>
-          </button>
+          <div className="flex items-center justify-center">
+            <button
+              type="button"
+              onClick={() => {
+                onCreateTab('', false);
+                setSheet('none');
+              }}
+              aria-label="New tab"
+              style={accentBgStyle}
+              className="flex h-11 w-11 items-center justify-center rounded-full text-white shadow-md shadow-blue-950/25 transition-transform hover:opacity-95 active:scale-95"
+            >
+              <Plus className="h-5 w-5" />
+            </button>
+          </div>
+          <div className="flex items-center justify-center">
+            <button
+              type="button"
+              onPointerDown={handleTabsPointerDown}
+              onPointerUp={handleTabsPointerUp}
+              onPointerLeave={clearHoldTimer}
+              onPointerCancel={clearHoldTimer}
+              aria-label={`Hold or tap tabs switcher, ${tabs.length} open`}
+              title="Tap or hold to switch tabs"
+              className={`flex h-11 w-11 items-center justify-center rounded-xl transition-transform hover:bg-slate-100 dark:hover:bg-slate-800 ${
+                isHoldingTabs ? 'scale-90' : 'scale-100'
+              }`}
+            >
+              <span
+                style={isHoldingTabs ? { borderColor: config.accentColor, color: config.accentColor } : undefined}
+                className="flex h-7 w-7 items-center justify-center rounded-lg border-2 border-slate-700 text-[11px] font-bold text-slate-800 tabular-nums transition-colors dark:border-slate-200 dark:text-slate-100"
+              >
+                {tabs.length}
+              </span>
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => setSheet(sheet === 'menu' ? 'none' : 'menu')}
             aria-label="Browser menu"
-            className="flex h-full min-h-[44px] items-center justify-center text-slate-700 transition-colors hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+            className="flex h-11 items-center justify-center rounded-xl text-slate-700 transition-colors hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <MoreHorizontal className="h-5 w-5" />
           </button>
         </nav>
       </div>
+      <p className="mt-3 text-center text-[11.5px] text-slate-500 dark:text-slate-400">
+        टैब बटन पर टैप या होल्ड करें · नीचे बार पर बाएँ/दाएँ स्वाइप से तुरंत टैब बदलें
+      </p>
     </div>
   );
 }

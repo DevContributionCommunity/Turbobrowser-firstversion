@@ -5,12 +5,21 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
+import android.text.TextUtils
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -23,6 +32,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -32,9 +42,13 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.PagerSnapHelper
+import androidx.recyclerview.widget.RecyclerView
 import java.io.ByteArrayInputStream
 import java.net.URLEncoder
 import java.util.UUID
+import kotlin.math.abs
 
 class MainActivity : AppCompatActivity() {
 
@@ -46,10 +60,23 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webViewContainer: FrameLayout
     private lateinit var homeScreen: View
     private lateinit var quickSitesContainer: LinearLayout
+    private lateinit var bottomBar: LinearLayout
     private lateinit var btnTabs: Button
+    private lateinit var btnNewTab: ImageButton
     private lateinit var btnBookmark: ImageButton
     private lateinit var btnBack: ImageButton
     private lateinit var btnForward: ImageButton
+
+    // Recent-Apps Style Horizontal Tab Carousel
+    private lateinit var recentsOverlay: FrameLayout
+    private lateinit var recentsTitle: TextView
+    private lateinit var recentsRecyclerView: RecyclerView
+    private lateinit var recentsAdapter: RecentsCarouselAdapter
+    private lateinit var recentsCloseAllBtn: ImageButton
+    private lateinit var recentsPrivateBtn: Button
+    private lateinit var recentsNewTabBtn: Button
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private var isRecentsOpen = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -62,10 +89,21 @@ class MainActivity : AppCompatActivity() {
         webViewContainer = findViewById(R.id.webViewContainer)
         homeScreen = findViewById(R.id.homeScreen)
         quickSitesContainer = findViewById(R.id.quickSitesContainer)
+        bottomBar = findViewById(R.id.bottomBar)
         btnTabs = findViewById(R.id.btnTabs)
+        btnNewTab = findViewById(R.id.btnNewTab)
         btnBookmark = findViewById(R.id.btnBookmark)
         btnBack = findViewById(R.id.btnBack)
         btnForward = findViewById(R.id.btnForward)
+
+        recentsOverlay = findViewById(R.id.recentsOverlay)
+        recentsTitle = findViewById(R.id.recentsTitle)
+        recentsRecyclerView = findViewById(R.id.recentsRecyclerView)
+        recentsCloseAllBtn = findViewById(R.id.btnRecentsCloseAll)
+        recentsPrivateBtn = findViewById(R.id.btnRecentsPrivate)
+        recentsNewTabBtn = findViewById(R.id.btnRecentsNewTab)
+
+        styleDockAndRecentsChrome()
 
         tabManager = TabManager(this, webViewContainer) { isIncognito ->
             createConfiguredWebView(isIncognito)
@@ -74,15 +112,220 @@ class MainActivity : AppCompatActivity() {
         val initialIntentUrl = intent?.dataString.orEmpty()
         tabManager.createTab(initialUrl = initialIntentUrl, isIncognito = false)
 
+        setupRecentsCarousel()
         setupControls()
         renderQuickSites()
         syncUi()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                handleBackAction()
+                if (isRecentsOpen) {
+                    closeRecentsOverlay()
+                } else {
+                    handleBackAction()
+                }
             }
         })
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun styleDockAndRecentsChrome() {
+        val accentColor = ContextCompat.getColor(this, R.color.tb_accent)
+
+        // Rounded elevated accent circle for + New Tab button
+        btnNewTab.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(accentColor)
+        }
+
+        // Crisp rounded square outline for open tab count badge
+        btnTabs.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(8).toFloat()
+            setColor(Color.TRANSPARENT)
+            setStroke(dp(2), ContextCompat.getColor(this@MainActivity, R.color.tb_text_primary))
+        }
+
+        // Frosted circular floating X Close All button matching Android Recents
+        recentsCloseAllBtn.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#3DFFFFFF"))
+            setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+        }
+
+        // Clean secondary capsule actions flanking Close All
+        recentsPrivateBtn.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(24).toFloat()
+            setColor(Color.parseColor("#2A7C3AED"))
+            setStroke(dp(1), Color.parseColor("#55A78BFA"))
+        }
+
+        recentsNewTabBtn.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(24).toFloat()
+            setColor(accentColor)
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupRecentsCarousel() {
+        val layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        recentsRecyclerView.layoutManager = layoutManager
+
+        // Add generous side padding so the active card centers and adjacent cards peek cleanly left/right
+        val screenW = resources.displayMetrics.widthPixels
+        val cardW = (screenW * 0.72f).toInt()
+        val sidePad = ((screenW - cardW) / 2).coerceAtLeast(dp(20))
+        recentsRecyclerView.setPadding(sidePad, 0, sidePad, 0)
+
+        val snapHelper = PagerSnapHelper()
+        snapHelper.attachToRecyclerView(recentsRecyclerView)
+
+        recentsAdapter = RecentsCarouselAdapter(
+            cardWidth = cardW,
+            onSelectTab = { index ->
+                tabManager.switchTo(index)
+                syncUi()
+                closeRecentsOverlay()
+            },
+            onCloseTab = { index ->
+                tabManager.closeTab(index)
+                recentsTitle.text = "Open Tabs (${tabManager.tabs.size})"
+                recentsAdapter.notifyDataSetChanged()
+                syncUi()
+            }
+        )
+        recentsRecyclerView.adapter = recentsAdapter
+
+        // Live Android-style depth scaling as user scrolls cards horizontally
+        recentsRecyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                applyCarouselScale(recyclerView)
+            }
+        })
+
+        findViewById<Button>(R.id.btnRecentsDone).setOnClickListener {
+            closeRecentsOverlay()
+        }
+
+        recentsCloseAllBtn.setOnClickListener {
+            tabManager.closeAllTabs()
+            syncUi()
+            closeRecentsOverlay()
+            Toast.makeText(this, "All tabs closed", Toast.LENGTH_SHORT).show()
+        }
+
+        recentsNewTabBtn.setOnClickListener {
+            tabManager.createTab(initialUrl = "", isIncognito = false, switchToTab = true)
+            syncUi()
+            closeRecentsOverlay()
+        }
+
+        recentsPrivateBtn.setOnClickListener {
+            tabManager.createTab(initialUrl = "", isIncognito = true, switchToTab = true)
+            syncUi()
+            closeRecentsOverlay()
+        }
+
+        // Ultra-fast hold gesture on bottom bar Tabs button (0.4s triggers haptic + Recents carousel!)
+        var holdTriggered = false
+        val holdRunnable = Runnable {
+            holdTriggered = true
+            btnTabs.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            openRecentsOverlay()
+        }
+
+        btnTabs.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    holdTriggered = false
+                    view.animate().scaleX(0.90f).scaleY(0.90f).setDuration(120).start()
+                    uiHandler.postDelayed(holdRunnable, 380L)
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    uiHandler.removeCallbacks(holdRunnable)
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                    if (!holdTriggered) {
+                        openRecentsOverlay()
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    uiHandler.removeCallbacks(holdRunnable)
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                    true
+                }
+                else -> false
+            }
+        }
+
+        // Swipe left/right directly on bottom dock for instant tab switching without even opening overlay
+        var startX = 0f
+        bottomBar.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = event.x
+                    false
+                }
+                MotionEvent.ACTION_UP -> {
+                    val deltaX = event.x - startX
+                    if (abs(deltaX) > dp(64) && tabManager.tabs.size > 1) {
+                        val nextIdx = if (deltaX < 0) {
+                            (tabManager.activeIndex + 1) % tabManager.tabs.size
+                        } else {
+                            (tabManager.activeIndex - 1 + tabManager.tabs.size) % tabManager.tabs.size
+                        }
+                        bottomBar.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        tabManager.switchTo(nextIdx)
+                        syncUi()
+                        true
+                    } else {
+                        false
+                    }
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun applyCarouselScale(recyclerView: RecyclerView) {
+        val centerX = recyclerView.width / 2f
+        for (i in 0 until recyclerView.childCount) {
+            val child = recyclerView.getChildAt(i) ?: continue
+            val childCenter = (child.left + child.right) / 2f
+            val dist = abs(centerX - childCenter) / recyclerView.width.coerceAtLeast(1)
+            val scale = (1f - dist * 0.24f).coerceIn(0.86f, 1f)
+            val alpha = (1f - dist * 0.45f).coerceIn(0.70f, 1f)
+            child.scaleX = scale
+            child.scaleY = scale
+            child.alpha = alpha
+        }
+    }
+
+    private fun openRecentsOverlay() {
+        tabManager.captureActiveSnapshot()
+        recentsTitle.text = "Open Tabs (${tabManager.tabs.size})"
+        recentsAdapter.notifyDataSetChanged()
+        recentsOverlay.alpha = 0f
+        recentsOverlay.visibility = View.VISIBLE
+        recentsOverlay.animate().alpha(1f).setDuration(170).start()
+        isRecentsOpen = true
+
+        val target = tabManager.activeIndex.coerceAtLeast(0)
+        recentsRecyclerView.scrollToPosition(target)
+        recentsRecyclerView.post {
+            applyCarouselScale(recentsRecyclerView)
+        }
+    }
+
+    private fun closeRecentsOverlay() {
+        recentsOverlay.animate().alpha(0f).setDuration(140).withEndAction {
+            recentsOverlay.visibility = View.GONE
+            isRecentsOpen = false
+        }.start()
     }
 
     override fun onResume() {
@@ -99,6 +342,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        uiHandler.removeCallbacksAndMessages(null)
         stopBackgroundService()
         super.onDestroy()
     }
@@ -166,7 +410,6 @@ class MainActivity : AppCompatActivity() {
         settings.displayZoomControls = false
         settings.mediaPlaybackRequiresUserGesture = false
 
-        // Critical: Allows target="_blank" and window.open() to stay INSIDE TurboBrowser
         settings.setSupportMultipleWindows(true)
         settings.javaScriptCanOpenWindowsAutomatically = false
 
@@ -232,6 +475,7 @@ class MainActivity : AppCompatActivity() {
                 if (view === tabManager.activeTab?.webView) {
                     pageProgress.visibility = View.GONE
                     syncUi()
+                    uiHandler.postDelayed({ tabManager.captureActiveSnapshot() }, 250L)
                 }
             }
         }
@@ -251,7 +495,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            // Intercepts new tab links inside TurboBrowser AND blocks automatic pop-up ads
             override fun onCreateWindow(
                 view: WebView?,
                 isDialog: Boolean,
@@ -278,7 +521,9 @@ class MainActivity : AppCompatActivity() {
         findViewById<ImageButton>(R.id.btnHome).setOnClickListener {
             tabManager.activeTab?.let {
                 it.url = ""
-                it.title = "New Tab"
+                it.title = if (it.isIncognito) "Private Tab" else "New Tab"
+                it.previewBitmap?.recycle()
+                it.previewBitmap = null
                 it.webView.loadUrl("about:blank")
             }
             syncUi()
@@ -310,12 +555,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        findViewById<ImageButton>(R.id.btnNewTab).setOnClickListener {
+        btnNewTab.setOnClickListener {
             tabManager.createTab(initialUrl = "", isIncognito = false, switchToTab = true)
             syncUi()
         }
 
-        btnTabs.setOnClickListener { showTabsDialog() }
         findViewById<ImageButton>(R.id.btnMenu).setOnClickListener { showBrowserMenu() }
         findViewById<Button>(R.id.btnAddSite).setOnClickListener { showAddSiteDialog() }
 
@@ -354,7 +598,7 @@ class MainActivity : AppCompatActivity() {
             active.webView.goBack()
         } else if (active.url.isNotBlank()) {
             active.url = ""
-            active.title = "New Tab"
+            active.title = if (active.isIncognito) "Private Tab" else "New Tab"
             active.webView.loadUrl("about:blank")
         } else {
             finish()
@@ -458,34 +702,6 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun showTabsDialog() {
-        val items = tabManager.tabs.mapIndexed { idx, tab ->
-            val prefix = if (tab.isIncognito) "[Private] " else ""
-            val activeMark = if (idx == tabManager.activeIndex) " (Active)" else ""
-            "$prefix${tab.title}$activeMark"
-        }.toTypedArray()
-
-        AlertDialog.Builder(this)
-            .setTitle("Open Tabs (${tabManager.tabs.size})")
-            .setItems(items) { _, which ->
-                tabManager.switchTo(which)
-                syncUi()
-            }
-            .setPositiveButton("+ New Tab") { _, _ ->
-                tabManager.createTab(isIncognito = false, switchToTab = true)
-                syncUi()
-            }
-            .setNeutralButton("Close Current") { _, _ ->
-                tabManager.closeTab(tabManager.activeIndex)
-                syncUi()
-            }
-            .setNegativeButton("Close All") { _, _ ->
-                tabManager.closeAllTabs()
-                syncUi()
-            }
-            .show()
-    }
-
     private fun showBrowserMenu() {
         val adStatus = if (store.adBlockEnabled) "ON (${AdBlockEngine.blockedCount} blocked)" else "OFF"
         val popupStatus = if (store.popupBlockEnabled) "ON" else "OFF"
@@ -571,6 +787,198 @@ class MainActivity : AppCompatActivity() {
             }
         }
         builder.show()
+    }
+
+    // Android Recent-Apps Style Horizontal Card Adapter
+    private inner class RecentsCarouselAdapter(
+        private val cardWidth: Int,
+        private val onSelectTab: (Int) -> Unit,
+        private val onCloseTab: (Int) -> Unit
+    ) : RecyclerView.Adapter<RecentsCarouselAdapter.CardHolder>() {
+
+        inner class CardHolder(
+            val root: LinearLayout,
+            val iconBadge: TextView,
+            val titleView: TextView,
+            val closeBtn: ImageButton,
+            val previewFrame: FrameLayout,
+            val previewImage: ImageView,
+            val fallbackText: TextView,
+            val hostLabel: TextView
+        ) : RecyclerView.ViewHolder(root)
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CardHolder {
+            val root = LinearLayout(parent.context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = RecyclerView.LayoutParams(
+                    cardWidth,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                ).apply {
+                    marginStart = dp(8)
+                    marginEnd = dp(8)
+                    topMargin = dp(8)
+                    bottomMargin = dp(8)
+                }
+            }
+
+            // Header row above card (icon + title + close X, exact Android Recents layout)
+            val header = LinearLayout(parent.context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(44)
+                )
+            }
+
+            val iconBadge = TextView(parent.context).apply {
+                gravity = Gravity.CENTER
+                textSize = 13f
+                setTextColor(Color.WHITE)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+            }
+
+            val titleView = TextView(parent.context).apply {
+                textSize = 14f
+                setTextColor(Color.parseColor("#F1F5F9"))
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = dp(10)
+                    marginEnd = dp(6)
+                }
+            }
+
+            val closeBtn = ImageButton(parent.context).apply {
+                setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
+                setColorFilter(Color.parseColor("#CBD5E1"))
+                background = null
+                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+                contentDescription = "Close tab"
+            }
+
+            header.addView(iconBadge)
+            header.addView(titleView)
+            header.addView(closeBtn)
+
+            // Tall rounded preview card
+            val previewFrame = FrameLayout(parent.context).apply {
+                clipToOutline = true
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    0,
+                    1f
+                )
+            }
+
+            val previewImage = ImageView(parent.context).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            }
+
+            val fallbackStack = LinearLayout(parent.context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(24), dp(24), dp(24), dp(24))
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            }
+
+            val fallbackText = TextView(parent.context).apply {
+                textSize = 18f
+                setTextColor(Color.parseColor("#F1F5F9"))
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                gravity = Gravity.CENTER
+            }
+
+            val hostLabel = TextView(parent.context).apply {
+                textSize = 12f
+                setTextColor(Color.parseColor("#94A3B8"))
+                gravity = Gravity.CENTER
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(8) }
+            }
+
+            fallbackStack.addView(fallbackText)
+            fallbackStack.addView(hostLabel)
+            previewFrame.addView(fallbackStack)
+            previewFrame.addView(previewImage)
+
+            root.addView(header)
+            root.addView(previewFrame)
+
+            return CardHolder(root, iconBadge, titleView, closeBtn, previewFrame, previewImage, fallbackText, hostLabel)
+        }
+
+        override fun getItemCount(): Int = tabManager.tabs.size
+
+        override fun onBindViewHolder(holder: CardHolder, position: Int) {
+            val tab = tabManager.tabs[position]
+            val isActive = position == tabManager.activeIndex
+            val badgeColor = if (tab.isIncognito) {
+                ContextCompat.getColor(this@MainActivity, R.color.tb_incognito)
+            } else {
+                ContextCompat.getColor(this@MainActivity, R.color.tb_accent)
+            }
+
+            holder.iconBadge.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(8).toFloat()
+                setColor(badgeColor)
+            }
+            val monogram = if (tab.isIncognito) "P" else tab.title.trim().firstOrNull()?.uppercase() ?: "T"
+            holder.iconBadge.text = monogram
+            holder.titleView.text = if (tab.isIncognito) "Private · ${tab.title}" else tab.title
+
+            holder.previewFrame.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(24).toFloat()
+                setColor(ContextCompat.getColor(this@MainActivity, R.color.tb_surface))
+                setStroke(
+                    dp(if (isActive) 2 else 1),
+                    if (isActive) badgeColor else Color.parseColor("#334155")
+                )
+            }
+
+            val bmp = tab.previewBitmap
+            if (bmp != null && !bmp.isRecycled) {
+                holder.previewImage.setImageBitmap(bmp)
+                holder.previewImage.visibility = View.VISIBLE
+            } else {
+                holder.previewImage.setImageDrawable(null)
+                holder.previewImage.visibility = View.GONE
+            }
+
+            val host = try {
+                if (tab.url.isNotBlank()) Uri.parse(tab.url).host ?: tab.url else "Speed Dial Home"
+            } catch (_: Exception) {
+                tab.url.ifBlank { "Speed Dial Home" }
+            }
+            holder.fallbackText.text = tab.title
+            holder.hostLabel.text = host
+
+            val selectListener = View.OnClickListener {
+                val pos = holder.bindingAdapterPosition
+                if (pos != RecyclerView.NO_POSITION) onSelectTab(pos)
+            }
+            holder.previewFrame.setOnClickListener(selectListener)
+            holder.titleView.setOnClickListener(selectListener)
+            holder.closeBtn.setOnClickListener {
+                val pos = holder.bindingAdapterPosition
+                if (pos != RecyclerView.NO_POSITION) onCloseTab(pos)
+            }
+        }
     }
 
     companion object {
