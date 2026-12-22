@@ -1104,7 +1104,22 @@ export function MobileBrowserFrame({
         )}
 
         {/* Floating Minimal Bottom Omnibox Dock (NO < > Back/Forward arrows!) */}
-        <div className="relative shrink-0 px-3 pb-3 pt-1.5">
+        <div
+          onPointerDown={handleDockPointerDown}
+          onPointerMove={handleDockPointerMove}
+          onPointerUp={handleDockPointerUp}
+          onPointerLeave={() => {
+            dockDownPosRef.current = null;
+            clearHoldTimer();
+          }}
+          onPointerCancel={() => {
+            dockDownPosRef.current = null;
+            clearHoldTimer();
+          }}
+          onContextMenu={(e) => e.preventDefault()}
+          onClickCapture={handleDockClickCapture}
+          className="relative shrink-0 select-none px-3 pb-3 pt-1.5 [-webkit-touch-callout:none]"
+        >
           {showHoldIndicator && (
             <div className="pointer-events-none absolute -top-7 left-1/2 z-20 -translate-x-1/2 rounded-full border border-sky-400/40 bg-[#131A26]/95 px-3 py-1 text-[11px] font-semibold text-white shadow-lg tabular-nums">
               Hold for tabs · {holdSecondsLeft}s
@@ -1112,18 +1127,6 @@ export function MobileBrowserFrame({
           )}
 
           <div
-            onPointerDown={handleDockPointerDown}
-            onPointerMove={handleDockPointerMove}
-            onPointerUp={handleDockPointerUp}
-            onPointerLeave={() => {
-              dockDownPosRef.current = null;
-              clearHoldTimer();
-            }}
-            onPointerCancel={() => {
-              dockDownPosRef.current = null;
-              clearHoldTimer();
-            }}
-            onClickCapture={handleDockClickCapture}
             className={`relative flex h-14 items-center gap-1.5 overflow-hidden rounded-[26px] border px-2 shadow-lg transition-colors ${
               activeTab.isIncognito
                 ? 'border-violet-500/40 bg-violet-950 text-white shadow-black/40'
