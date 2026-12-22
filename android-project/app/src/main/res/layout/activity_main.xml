@@ -4,71 +4,13 @@
     android:layout_height="match_parent"
     android:background="@color/tb_background">
 
-    <!-- Main Browser Shell -->
+    <!-- Main Full-Screen Browser Shell (No heavy top bar, no < > clutter) -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical">
 
-        <!-- Top Smart Address Bar -->
-        <LinearLayout
-            android:id="@+id/topBar"
-            android:layout_width="match_parent"
-            android:layout_height="56dp"
-            android:background="@color/tb_surface"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp">
-
-            <ImageButton
-                android:id="@+id/btnHome"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Home"
-                android:src="@android:drawable/ic_menu_compass"
-                android:tint="@color/tb_text_primary" />
-
-            <EditText
-                android:id="@+id/urlInput"
-                android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_marginStart="6dp"
-                android:layout_marginEnd="6dp"
-                android:layout_weight="1"
-                android:background="@color/tb_surface_elevated"
-                android:hint="@string/url_hint"
-                android:imeOptions="actionGo"
-                android:inputType="textUri"
-                android:maxLines="1"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:singleLine="true"
-                android:textColor="@color/tb_text_primary"
-                android:textColorHint="@color/tb_text_secondary"
-                android:textSize="14sp" />
-
-            <ImageButton
-                android:id="@+id/btnBookmark"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Bookmark"
-                android:src="@android:drawable/btn_star_big_off"
-                android:tint="@color/tb_text_secondary" />
-
-            <ImageButton
-                android:id="@+id/btnReload"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Refresh"
-                android:src="@android:drawable/ic_popup_sync"
-                android:tint="@color/tb_text_primary" />
-        </LinearLayout>
-
-        <!-- Slim Loading Progress Bar -->
+        <!-- Ultra-slim Top Edge Loading Progress Bar -->
         <ProgressBar
             android:id="@+id/pageProgress"
             style="@android:style/Widget.ProgressBar.Horizontal"
@@ -78,7 +20,7 @@
             android:progressTint="@color/tb_accent"
             android:visibility="gone" />
 
-        <!-- Content Stack: Home Speed Dial OR Real Multi-WebView Container -->
+        <!-- Immersive Content Viewport (Gets nearly full screen height!) -->
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
@@ -91,7 +33,7 @@
                 android:layout_height="match_parent"
                 android:visibility="gone" />
 
-            <!-- Home / Quick Sites Screen -->
+            <!-- Modern Minimal Speed Dial Home Screen -->
             <ScrollView
                 android:id="@+id/homeScreen"
                 android:layout_width="match_parent"
@@ -102,50 +44,73 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="20dp">
+                    android:paddingStart="22dp"
+                    android:paddingTop="32dp"
+                    android:paddingEnd="22dp"
+                    android:paddingBottom="24dp">
 
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:text="@string/app_name"
-                        android:textColor="@color/tb_text_primary"
-                        android:textSize="26sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:text="Native Multi-Tab WebView Browser"
-                        android:textColor="@color/tb_text_secondary"
-                        android:textSize="13sp" />
-
+                    <!-- Minimal Brand Header -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="24dp"
                         android:gravity="center_vertical"
                         android:orientation="horizontal">
 
-                        <TextView
+                        <ImageView
+                            android:layout_width="44dp"
+                            android:layout_height="44dp"
+                            android:contentDescription="@string/app_name"
+                            android:src="@drawable/ic_launcher_turbo" />
+
+                        <LinearLayout
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
+                            android:layout_marginStart="14dp"
                             android:layout_weight="1"
-                            android:text="@string/home_title"
-                            android:textColor="@color/tb_text_primary"
-                            android:textSize="16sp"
-                            android:textStyle="bold" />
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="@string/app_name"
+                                android:textColor="@color/tb_text_primary"
+                                android:textSize="22sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Swipe bottom bar to switch tabs"
+                                android:textColor="@color/tb_text_secondary"
+                                android:textSize="12sp" />
+                        </LinearLayout>
 
                         <Button
                             android:id="@+id/btnAddSite"
+                            style="?attr/borderlessButtonStyle"
                             android:layout_width="wrap_content"
                             android:layout_height="40dp"
-                            android:text="+ Add Site"
+                            android:minWidth="0dp"
+                            android:paddingStart="14dp"
+                            android:paddingEnd="14dp"
+                            android:text="+ Add"
                             android:textAllCaps="false"
-                            android:textSize="13sp" />
+                            android:textColor="@color/tb_accent"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
                     </LinearLayout>
 
+                    <!-- Speed Dial Section Label -->
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="28dp"
+                        android:text="@string/home_title"
+                        android:textColor="@color/tb_text_secondary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <!-- Clean Quick Sites List / Grid -->
                     <LinearLayout
                         android:id="@+id/quickSitesContainer"
                         android:layout_width="match_parent"
@@ -156,85 +121,102 @@
             </ScrollView>
         </FrameLayout>
 
-        <!-- Redesigned Bottom Thumb-Zone Navigation Dock (Tap, Hold for Recents, Swipe left/right to switch tabs) -->
-        <LinearLayout
-            android:id="@+id/bottomBar"
+        <!-- Floating Minimal Bottom Omnibox Dock (NO < > Back/Forward arrows!) -->
+        <FrameLayout
+            android:id="@+id/bottomDockOuter"
             android:layout_width="match_parent"
-            android:layout_height="62dp"
-            android:background="@color/tb_surface"
-            android:elevation="12dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp">
+            android:layout_height="wrap_content"
+            android:background="@color/tb_background"
+            android:paddingStart="12dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="12dp">
 
-            <ImageButton
-                android:id="@+id/btnBack"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Back"
-                android:src="@android:drawable/ic_media_previous"
-                android:tint="@color/tb_text_primary" />
+            <LinearLayout
+                android:id="@+id/bottomBar"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:elevation="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp">
 
-            <ImageButton
-                android:id="@+id/btnForward"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Forward"
-                android:src="@android:drawable/ic_media_next"
-                android:tint="@color/tb_text_primary" />
-
-            <FrameLayout
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1">
-
+                <!-- Home Button -->
                 <ImageButton
-                    android:id="@+id/btnNewTab"
-                    android:layout_width="44dp"
-                    android:layout_height="44dp"
-                    android:layout_gravity="center"
+                    android:id="@+id/btnHome"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="New Tab"
-                    android:src="@android:drawable/ic_input_add"
-                    android:tint="#FFFFFF" />
-            </FrameLayout>
+                    android:contentDescription="Home"
+                    android:src="@android:drawable/ic_menu_compass"
+                    android:tint="@color/tb_text_primary" />
 
-            <!-- Tap OR Hold to launch ultra-fast Recent-Apps Tab Carousel -->
-            <FrameLayout
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1">
+                <!-- Center Unified Search / URL Omnibox (Right under your thumb!) -->
+                <LinearLayout
+                    android:id="@+id/urlInputContainer"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="4dp">
 
+                    <EditText
+                        android:id="@+id/urlInput"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:background="@null"
+                        android:hint="@string/url_hint"
+                        android:imeOptions="actionGo"
+                        android:inputType="textUri"
+                        android:maxLines="1"
+                        android:singleLine="true"
+                        android:textColor="@color/tb_text_primary"
+                        android:textColorHint="@color/tb_text_secondary"
+                        android:textSize="13.5sp" />
+
+                    <ImageButton
+                        android:id="@+id/btnReload"
+                        android:layout_width="34dp"
+                        android:layout_height="34dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="Refresh"
+                        android:src="@android:drawable/ic_popup_sync"
+                        android:tint="@color/tb_text_secondary"
+                        android:visibility="gone" />
+                </LinearLayout>
+
+                <!-- Tap OR Hold (0.38s) to launch Recent-Apps Tab Carousel -->
                 <Button
                     android:id="@+id/btnTabs"
                     style="?attr/borderlessButtonStyle"
-                    android:layout_width="38dp"
-                    android:layout_height="38dp"
-                    android:layout_gravity="center"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="4dp"
                     android:minWidth="0dp"
                     android:minHeight="0dp"
                     android:padding="0dp"
                     android:text="1"
                     android:textColor="@color/tb_text_primary"
-                    android:textSize="13sp"
+                    android:textSize="12.5sp"
                     android:textStyle="bold" />
-            </FrameLayout>
 
-            <ImageButton
-                android:id="@+id/btnMenu"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Menu"
-                android:src="@android:drawable/ic_menu_more"
-                android:tint="@color/tb_text_primary" />
-        </LinearLayout>
+                <!-- Menu (Bookmark, Back/Forward, Private, Shield, Background Play, History) -->
+                <ImageButton
+                    android:id="@+id/btnMenu"
+                    android:layout_width="38dp"
+                    android:layout_height="40dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="Menu"
+                    android:src="@android:drawable/ic_menu_more"
+                    android:tint="@color/tb_text_primary" />
+            </LinearLayout>
+        </FrameLayout>
     </LinearLayout>
 
     <!-- Full-Screen Android Recent-Apps Style Horizontal Tab Carousel Overlay -->
@@ -254,7 +236,6 @@
             android:paddingTop="32dp"
             android:paddingBottom="28dp">
 
-            <!-- Quiet Top Caption -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -284,7 +265,6 @@
                     android:textSize="14sp" />
             </LinearLayout>
 
-            <!-- Horizontal Snapping Card Carousel (adjacent tabs peek left & right) -->
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/recentsRecyclerView"
                 android:layout_width="match_parent"
@@ -294,7 +274,6 @@
                 android:clipToPadding="false"
                 android:overScrollMode="never" />
 
-            <!-- Bottom Floating Action Row matching Android Recents (Private · Close All · New Tab) -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

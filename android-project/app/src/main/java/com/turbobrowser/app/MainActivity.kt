@@ -56,16 +56,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tabManager: TabManager
 
     private lateinit var urlInput: EditText
+    private lateinit var urlInputContainer: LinearLayout
+    private lateinit var btnReload: ImageButton
     private lateinit var pageProgress: ProgressBar
     private lateinit var webViewContainer: FrameLayout
     private lateinit var homeScreen: View
     private lateinit var quickSitesContainer: LinearLayout
     private lateinit var bottomBar: LinearLayout
     private lateinit var btnTabs: Button
-    private lateinit var btnNewTab: ImageButton
-    private lateinit var btnBookmark: ImageButton
-    private lateinit var btnBack: ImageButton
-    private lateinit var btnForward: ImageButton
 
     // Recent-Apps Style Horizontal Tab Carousel
     private lateinit var recentsOverlay: FrameLayout
@@ -85,16 +83,14 @@ class MainActivity : AppCompatActivity() {
         store = BrowserStore(this)
 
         urlInput = findViewById(R.id.urlInput)
+        urlInputContainer = findViewById(R.id.urlInputContainer)
+        btnReload = findViewById(R.id.btnReload)
         pageProgress = findViewById(R.id.pageProgress)
         webViewContainer = findViewById(R.id.webViewContainer)
         homeScreen = findViewById(R.id.homeScreen)
         quickSitesContainer = findViewById(R.id.quickSitesContainer)
         bottomBar = findViewById(R.id.bottomBar)
         btnTabs = findViewById(R.id.btnTabs)
-        btnNewTab = findViewById(R.id.btnNewTab)
-        btnBookmark = findViewById(R.id.btnBookmark)
-        btnBack = findViewById(R.id.btnBack)
-        btnForward = findViewById(R.id.btnForward)
 
         recentsOverlay = findViewById(R.id.recentsOverlay)
         recentsTitle = findViewById(R.id.recentsTitle)
@@ -133,28 +129,36 @@ class MainActivity : AppCompatActivity() {
     private fun styleDockAndRecentsChrome() {
         val accentColor = ContextCompat.getColor(this, R.color.tb_accent)
 
-        // Rounded elevated accent circle for + New Tab button
-        btnNewTab.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(accentColor)
+        // Floating rounded bottom omnibox dock
+        bottomBar.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(28).toFloat()
+            setColor(ContextCompat.getColor(this@MainActivity, R.color.tb_surface))
+            setStroke(dp(1), ContextCompat.getColor(this@MainActivity, R.color.tb_border))
         }
 
-        // Crisp rounded square outline for open tab count badge
+        // Inner pill for URL / Search field
+        urlInputContainer.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(20).toFloat()
+            setColor(ContextCompat.getColor(this@MainActivity, R.color.tb_surface_elevated))
+        }
+
+        // Crisp rounded square outline for tab counter
         btnTabs.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(8).toFloat()
+            cornerRadius = dp(9).toFloat()
             setColor(Color.TRANSPARENT)
             setStroke(dp(2), ContextCompat.getColor(this@MainActivity, R.color.tb_text_primary))
         }
 
-        // Frosted circular floating X Close All button matching Android Recents
+        // Frosted circular Close All button matching Android Recents
         recentsCloseAllBtn.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(Color.parseColor("#3DFFFFFF"))
             setStroke(dp(1), Color.parseColor("#33FFFFFF"))
         }
 
-        // Clean secondary capsule actions flanking Close All
         recentsPrivateBtn.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(24).toFloat()
@@ -174,7 +178,6 @@ class MainActivity : AppCompatActivity() {
         val layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         recentsRecyclerView.layoutManager = layoutManager
 
-        // Add generous side padding so the active card centers and adjacent cards peek cleanly left/right
         val screenW = resources.displayMetrics.widthPixels
         val cardW = (screenW * 0.72f).toInt()
         val sidePad = ((screenW - cardW) / 2).coerceAtLeast(dp(20))
@@ -199,7 +202,6 @@ class MainActivity : AppCompatActivity() {
         )
         recentsRecyclerView.adapter = recentsAdapter
 
-        // Live Android-style depth scaling as user scrolls cards horizontally
         recentsRecyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                 applyCarouselScale(recyclerView)
@@ -229,7 +231,7 @@ class MainActivity : AppCompatActivity() {
             closeRecentsOverlay()
         }
 
-        // Ultra-fast hold gesture on bottom bar Tabs button (0.4s triggers haptic + Recents carousel!)
+        // Ultra-fast tap OR 0.38s hold on tab counter opens Recent-Apps horizontal carousel
         var holdTriggered = false
         val holdRunnable = Runnable {
             holdTriggered = true
@@ -241,28 +243,26 @@ class MainActivity : AppCompatActivity() {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     holdTriggered = false
-                    view.animate().scaleX(0.90f).scaleY(0.90f).setDuration(120).start()
+                    view.animate().scaleX(0.90f).scaleY(0.90f).setDuration(110).start()
                     uiHandler.postDelayed(holdRunnable, 380L)
                     true
                 }
                 MotionEvent.ACTION_UP -> {
                     uiHandler.removeCallbacks(holdRunnable)
-                    view.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
-                    if (!holdTriggered) {
-                        openRecentsOverlay()
-                    }
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(110).start()
+                    if (!holdTriggered) openRecentsOverlay()
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     uiHandler.removeCallbacks(holdRunnable)
-                    view.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(110).start()
                     true
                 }
                 else -> false
             }
         }
 
-        // Swipe left/right directly on bottom dock for instant tab switching without even opening overlay
+        // Swipe left/right on floating dock to switch tabs immediately
         var startX = 0f
         bottomBar.setOnTouchListener { _, event ->
             when (event.actionMasked) {
@@ -425,9 +425,7 @@ class MainActivity : AppCompatActivity() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val uri = request?.url ?: return false
                 val scheme = uri.scheme?.lowercase() ?: ""
-                if (scheme == "http" || scheme == "https") {
-                    return false
-                }
+                if (scheme == "http" || scheme == "https") return false
                 return try {
                     startActivity(Intent(Intent.ACTION_VIEW, uri))
                     true
@@ -445,9 +443,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 val tab = tabManager.tabs.find { it.webView === view }
-                if (tab != null && !url.isNullOrBlank()) {
-                    tab.url = url
-                }
+                if (tab != null && !url.isNullOrBlank()) tab.url = url
                 if (store.backgroundPlayEnabled) {
                     view?.evaluateJavascript(AdBlockEngine.backgroundKeepAliveJs, null)
                 }
@@ -462,9 +458,7 @@ class MainActivity : AppCompatActivity() {
                 if (tab != null && !url.isNullOrBlank()) {
                     tab.url = url
                     tab.title = view?.title?.ifBlank { url } ?: url
-                    if (!tab.isIncognito) {
-                        store.addHistory(tab.title, tab.url)
-                    }
+                    if (!tab.isIncognito) store.addHistory(tab.title, tab.url)
                 }
                 if (store.adBlockEnabled) {
                     view?.evaluateJavascript(AdBlockEngine.cosmeticFilterJs, null)
@@ -490,9 +484,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onReceivedTitle(view: WebView?, title: String?) {
                 val tab = tabManager.tabs.find { it.webView === view }
-                if (tab != null && !title.isNullOrBlank()) {
-                    tab.title = title
-                }
+                if (tab != null && !title.isNullOrBlank()) tab.title = title
             }
 
             override fun onCreateWindow(
@@ -501,9 +493,7 @@ class MainActivity : AppCompatActivity() {
                 isUserGesture: Boolean,
                 resultMsg: Message?
             ): Boolean {
-                if (store.popupBlockEnabled && !isUserGesture) {
-                    return false
-                }
+                if (store.popupBlockEnabled && !isUserGesture) return false
                 val sourceIncognito = tabManager.tabs.find { it.webView === view }?.isIncognito ?: false
                 val newTab = tabManager.createTab(initialUrl = "", isIncognito = sourceIncognito, switchToTab = true)
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
@@ -529,35 +519,9 @@ class MainActivity : AppCompatActivity() {
             syncUi()
         }
 
-        findViewById<ImageButton>(R.id.btnReload).setOnClickListener {
+        btnReload.setOnClickListener {
             val active = tabManager.activeTab ?: return@setOnClickListener
             if (active.url.isNotBlank()) active.webView.reload()
-        }
-
-        btnBookmark.setOnClickListener {
-            val active = tabManager.activeTab ?: return@setOnClickListener
-            if (active.url.isBlank()) {
-                Toast.makeText(this, "Open a website first to bookmark", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val saved = store.toggleBookmark(active.title, active.url)
-            Toast.makeText(this, if (saved) "Bookmark saved" else "Bookmark removed", Toast.LENGTH_SHORT).show()
-            syncUi()
-        }
-
-        btnBack.setOnClickListener { handleBackAction() }
-
-        btnForward.setOnClickListener {
-            val active = tabManager.activeTab ?: return@setOnClickListener
-            if (active.webView.canGoForward()) {
-                active.webView.goForward()
-                syncUi()
-            }
-        }
-
-        btnNewTab.setOnClickListener {
-            tabManager.createTab(initialUrl = "", isIncognito = false, switchToTab = true)
-            syncUi()
         }
 
         findViewById<ImageButton>(R.id.btnMenu).setOnClickListener { showBrowserMenu() }
@@ -612,55 +576,94 @@ class MainActivity : AppCompatActivity() {
 
         homeScreen.visibility = if (hasUrl) View.GONE else View.VISIBLE
         webViewContainer.visibility = if (hasUrl) View.VISIBLE else View.GONE
+        btnReload.visibility = if (hasUrl) View.VISIBLE else View.GONE
 
-        urlInput.setText(if (hasUrl) active?.url else "")
+        val displayHost = if (hasUrl) {
+            try {
+                Uri.parse(active?.url).host?.removePrefix("www.") ?: active?.url.orEmpty()
+            } catch (_: Exception) {
+                active?.url.orEmpty()
+            }
+        } else {
+            ""
+        }
+        if (!urlInput.hasFocus()) {
+            urlInput.setText(displayHost)
+        }
         btnTabs.text = tabManager.tabs.size.toString()
 
-        val saved = hasUrl && store.isBookmarked(active?.url.orEmpty())
-        btnBookmark.setColorFilter(
-            ContextCompat.getColor(this, if (saved) R.color.tb_accent else R.color.tb_text_secondary)
+        // Tint dock subtly violet in Private mode
+        val dockBg = bottomBar.background as? GradientDrawable
+        dockBg?.setColor(
+            if (active?.isIncognito == true) Color.parseColor("#2E1065")
+            else ContextCompat.getColor(this, R.color.tb_surface)
         )
-        btnBack.alpha = if (hasUrl) 1f else 0.45f
-        btnForward.alpha = if (active?.webView?.canGoForward() == true) 1f else 0.45f
     }
 
     private fun renderQuickSites() {
         quickSitesContainer.removeAllViews()
         val sites = store.getQuickSites()
+        val surfaceColor = ContextCompat.getColor(this, R.color.tb_surface)
+        val borderColor = ContextCompat.getColor(this, R.color.tb_border)
+        val accentColor = ContextCompat.getColor(this, R.color.tb_accent)
+
         for (site in sites) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.tb_surface))
-                setPadding(32, 24, 24, 24)
-                val params = LinearLayout.LayoutParams(
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(18).toFloat()
+                    setColor(surfaceColor)
+                    setStroke(dp(1), borderColor)
+                }
+                setPadding(dp(14), dp(12), dp(12), dp(12))
+                layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-                params.bottomMargin = 16
-                layoutParams = params
+                ).apply { bottomMargin = dp(10) }
                 setOnClickListener { navigateActiveTab(site.url) }
+            }
+
+            val badge = TextView(this).apply {
+                text = site.name.trim().firstOrNull()?.uppercase() ?: "W"
+                textSize = 15f
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(12).toFloat()
+                    setColor(accentColor)
+                }
+                layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
             }
 
             val textStack = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = dp(14)
+                    marginEnd = dp(8)
+                }
             }
             textStack.addView(TextView(this).apply {
                 text = site.name
                 textSize = 15f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tb_text_primary))
             })
             textStack.addView(TextView(this).apply {
-                text = site.url
+                text = try { Uri.parse(site.url).host?.removePrefix("www.") ?: site.url } catch (_: Exception) { site.url }
                 textSize = 12f
                 setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tb_text_secondary))
             })
 
-            val deleteBtn = Button(this).apply {
-                text = "Remove"
-                textSize = 11f
-                isAllCaps = false
+            val deleteBtn = ImageButton(this).apply {
+                setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
+                setColorFilter(ContextCompat.getColor(this@MainActivity, R.color.tb_text_secondary))
+                background = null
+                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+                contentDescription = "Remove ${site.name}"
                 setOnClickListener {
                     val updated = store.getQuickSites().filterNot { it.id == site.id }
                     store.saveQuickSites(updated)
@@ -668,6 +671,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            row.addView(badge)
             row.addView(textStack)
             row.addView(deleteBtn)
             quickSitesContainer.addView(row)
@@ -703,14 +707,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showBrowserMenu() {
+        val active = tabManager.activeTab
+        val hasUrl = !active?.url.isNullOrBlank() && active?.url != "about:blank"
+        val isSaved = hasUrl && store.isBookmarked(active?.url.orEmpty())
         val adStatus = if (store.adBlockEnabled) "ON (${AdBlockEngine.blockedCount} blocked)" else "OFF"
         val popupStatus = if (store.popupBlockEnabled) "ON" else "OFF"
         val bgStatus = if (store.backgroundPlayEnabled) "ON" else "OFF"
         val desktopStatus = if (store.desktopMode) "ON" else "OFF"
+
         val options = arrayOf(
+            "New Tab",
+            "New Private Tab",
+            if (isSaved) "Remove Bookmark" else "Bookmark This Page",
+            "Go Forward",
             "Bookmarks",
             "History",
-            "New Private Tab",
             "Ad & Tracker Shield: $adStatus",
             "Pop-up Blocker: $popupStatus",
             "Background Play: $bgStatus",
@@ -721,46 +732,50 @@ class MainActivity : AppCompatActivity() {
             .setTitle(getString(R.string.app_name))
             .setItems(options) { _, which ->
                 when (which) {
-                    0 -> showEntriesDialog("Bookmarks", store.getBookmarks(), isHistory = false)
-                    1 -> showEntriesDialog("History", store.getHistory(), isHistory = true)
-                    2 -> {
+                    0 -> {
+                        tabManager.createTab(initialUrl = "", isIncognito = false, switchToTab = true)
+                        syncUi()
+                    }
+                    1 -> {
                         tabManager.createTab(isIncognito = true, switchToTab = true)
                         syncUi()
                     }
-                    3 -> {
-                        store.adBlockEnabled = !store.adBlockEnabled
-                        Toast.makeText(
-                            this,
-                            "Ad Shield ${if (store.adBlockEnabled) "ON" else "OFF"} — reload page to apply",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    4 -> {
-                        store.popupBlockEnabled = !store.popupBlockEnabled
-                        Toast.makeText(
-                            this,
-                            "Pop-up Blocker ${if (store.popupBlockEnabled) "ON" else "OFF"}",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    5 -> {
-                        store.backgroundPlayEnabled = !store.backgroundPlayEnabled
-                        if (store.backgroundPlayEnabled) {
-                            requestNotificationPermissionIfNeeded()
+                    2 -> {
+                        if (active != null && hasUrl) {
+                            val saved = store.toggleBookmark(active.title, active.url)
+                            Toast.makeText(this, if (saved) "Bookmark saved" else "Bookmark removed", Toast.LENGTH_SHORT).show()
                         } else {
-                            stopBackgroundService()
+                            Toast.makeText(this, "Open a website first to bookmark", Toast.LENGTH_SHORT).show()
                         }
-                        Toast.makeText(
-                            this,
-                            "Background Play ${if (store.backgroundPlayEnabled) "ON" else "OFF"}",
-                            Toast.LENGTH_SHORT
-                        ).show()
                     }
+                    3 -> {
+                        if (active?.webView?.canGoForward() == true) {
+                            active.webView.goForward()
+                            syncUi()
+                        } else {
+                            Toast.makeText(this, "No forward page", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    4 -> showEntriesDialog("Bookmarks", store.getBookmarks(), isHistory = false)
+                    5 -> showEntriesDialog("History", store.getHistory(), isHistory = true)
                     6 -> {
+                        store.adBlockEnabled = !store.adBlockEnabled
+                        Toast.makeText(this, "Ad Shield ${if (store.adBlockEnabled) "ON" else "OFF"} — reload page to apply", Toast.LENGTH_SHORT).show()
+                    }
+                    7 -> {
+                        store.popupBlockEnabled = !store.popupBlockEnabled
+                        Toast.makeText(this, "Pop-up Blocker ${if (store.popupBlockEnabled) "ON" else "OFF"}", Toast.LENGTH_SHORT).show()
+                    }
+                    8 -> {
+                        store.backgroundPlayEnabled = !store.backgroundPlayEnabled
+                        if (store.backgroundPlayEnabled) requestNotificationPermissionIfNeeded() else stopBackgroundService()
+                        Toast.makeText(this, "Background Play ${if (store.backgroundPlayEnabled) "ON" else "OFF"}", Toast.LENGTH_SHORT).show()
+                    }
+                    9 -> {
                         store.desktopMode = !store.desktopMode
                         Toast.makeText(this, "Desktop mode updated — open a new tab or reload", Toast.LENGTH_SHORT).show()
                     }
-                    7 -> showAddSiteDialog()
+                    10 -> showAddSiteDialog()
                 }
             }
             .show()
@@ -821,7 +836,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            // Header row above card (icon + title + close X, exact Android Recents layout)
             val header = LinearLayout(parent.context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -863,7 +877,6 @@ class MainActivity : AppCompatActivity() {
             header.addView(titleView)
             header.addView(closeBtn)
 
-            // Tall rounded preview card
             val previewFrame = FrameLayout(parent.context).apply {
                 clipToOutline = true
                 layoutParams = LinearLayout.LayoutParams(
