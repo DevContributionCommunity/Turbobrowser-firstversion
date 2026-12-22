@@ -18,9 +18,12 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.LinearInterpolator
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -64,6 +67,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var quickSitesContainer: LinearLayout
     private lateinit var bottomBar: LinearLayout
     private lateinit var btnTabs: Button
+    private lateinit var dockHoldProgress: View
+    private lateinit var dockHoldHint: TextView
 
     // Recent-Apps Style Horizontal Tab Carousel
     private lateinit var recentsOverlay: FrameLayout
@@ -75,6 +80,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var recentsNewTabBtn: Button
     private val uiHandler = Handler(Looper.getMainLooper())
     private var isRecentsOpen = false
+    private var dockHoldActive = false
+    private var dockHoldTriggered = false
+    private var dockDownRawX = 0f
+    private var dockDownRawY = 0f
+    private var dockHoldSecondsLeft = 4
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -91,6 +101,8 @@ class MainActivity : AppCompatActivity() {
         quickSitesContainer = findViewById(R.id.quickSitesContainer)
         bottomBar = findViewById(R.id.bottomBar)
         btnTabs = findViewById(R.id.btnTabs)
+        dockHoldProgress = findViewById(R.id.dockHoldProgress)
+        dockHoldHint = findViewById(R.id.dockHoldHint)
 
         recentsOverlay = findViewById(R.id.recentsOverlay)
         recentsTitle = findViewById(R.id.recentsTitle)
@@ -167,6 +179,19 @@ class MainActivity : AppCompatActivity() {
             cornerRadius = dp(24).toFloat()
             setColor(accentColor)
         }
+
+        dockHoldHint.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(16).toFloat()
+            setColor(Color.parseColor("#E6131A26"))
+            setStroke(dp(1), Color.parseColor("#5538BDF8"))
+        }
+
+        dockHoldProgress.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(2).toFloat()
+            setColor(accentColor)
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -232,51 +257,100 @@ class MainActivity : AppCompatActivity() {
             closeRecentsOverlay()
         }
 
-        var holdTriggered = false
-        val holdRunnable = Runnable {
-            holdTriggered = true
-            btnTabs.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            openRecentsOverlay()
+        // Unified 4-second press-and-hold gesture across the ENTIRE bottom navigation dock:
+        // - Short tap keeps every button's normal action (Home, Search/URL, Tabs, Menu)
+        // - Hold anywhere on bottom dock for 4 seconds opens Recent Tabs overlay
+        // - Horizontal swipe left/right on bottom dock switches tabs instantly
+        val dockHoldShowRunnable = Runnable {
+            if (!dockHoldActive || isRecentsOpen) return@Runnable
+            dockHoldSecondsLeft = 4
+            dockHoldHint.text = "Hold for tabs · ${dockHoldSecondsLeft}s"
+            dockHoldHint.visibility = View.VISIBLE
+            dockHoldProgress.pivotX = 0f
+            dockHoldProgress.scaleX = 0f
+            dockHoldProgress.alpha = 1f
+            dockHoldProgress.animate()
+                .scaleX(1f)
+                .setDuration(HOLD_OPEN_TABS_MS - HOLD_VISUAL_DELAY_MS)
+                .setInterpolator(LinearInterpolator())
+                .start()
         }
 
-        btnTabs.setOnTouchListener { view, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    holdTriggered = false
-                    view.animate().scaleX(0.90f).scaleY(0.90f).setDuration(110).start()
-                    uiHandler.postDelayed(holdRunnable, 380L)
-                    true
+        val dockCountdownRunnable = object : Runnable {
+            override fun run() {
+                if (!dockHoldActive || isRecentsOpen) return
+                dockHoldSecondsLeft = (dockHoldSecondsLeft - 1).coerceAtLeast(1)
+                dockHoldHint.text = "Hold for tabs · ${dockHoldSecondsLeft}s"
+                if (dockHoldSecondsLeft > 1) {
+                    uiHandler.postDelayed(this, 1000L)
                 }
-                MotionEvent.ACTION_UP -> {
-                    uiHandler.removeCallbacks(holdRunnable)
-                    view.animate().scaleX(1f).scaleY(1f).setDuration(110).start()
-                    if (!holdTriggered) openRecentsOverlay()
-                    true
-                }
-                MotionEvent.ACTION_CANCEL -> {
-                    uiHandler.removeCallbacks(holdRunnable)
-                    view.animate().scaleX(1f).scaleY(1f).setDuration(110).start()
-                    true
-                }
-                else -> false
             }
         }
 
-        var startX = 0f
-        bottomBar.setOnTouchListener { _, event ->
+        val dockHoldTriggerRunnable = Runnable {
+            if (!dockHoldActive) return@Runnable
+            dockHoldTriggered = true
+            dockHoldActive = false
+            uiHandler.removeCallbacks(dockHoldShowRunnable)
+            uiHandler.removeCallbacks(dockCountdownRunnable)
+            dockHoldHint.visibility = View.GONE
+            dockHoldProgress.animate().cancel()
+            dockHoldProgress.alpha = 0f
+            dockHoldProgress.scaleX = 0f
+            urlInput.clearFocus()
+            hideSoftKeyboard()
+            bottomBar.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            openRecentsOverlay()
+        }
+
+        fun cancelDockHold() {
+            dockHoldActive = false
+            uiHandler.removeCallbacks(dockHoldShowRunnable)
+            uiHandler.removeCallbacks(dockCountdownRunnable)
+            uiHandler.removeCallbacks(dockHoldTriggerRunnable)
+            dockHoldHint.visibility = View.GONE
+            dockHoldProgress.animate().cancel()
+            dockHoldProgress.alpha = 0f
+            dockHoldProgress.scaleX = 0f
+        }
+
+        val dockTouchListener = View.OnTouchListener { view, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    startX = event.x
+                    cancelDockHold()
+                    dockHoldTriggered = false
+                    dockHoldActive = true
+                    dockDownRawX = event.rawX
+                    dockDownRawY = event.rawY
+                    uiHandler.postDelayed(dockHoldShowRunnable, HOLD_VISUAL_DELAY_MS)
+                    uiHandler.postDelayed(dockCountdownRunnable, 1000L)
+                    uiHandler.postDelayed(dockHoldTriggerRunnable, HOLD_OPEN_TABS_MS)
+                    false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val moved = abs(event.rawX - dockDownRawX) > dp(20) ||
+                        abs(event.rawY - dockDownRawY) > dp(20)
+                    if (moved && dockHoldActive) {
+                        cancelDockHold()
+                    }
                     false
                 }
                 MotionEvent.ACTION_UP -> {
-                    val deltaX = event.x - startX
-                    if (abs(deltaX) > dp(64) && tabManager.tabs.size > 1) {
+                    val wasTriggered = dockHoldTriggered
+                    val deltaX = event.rawX - dockDownRawX
+                    val deltaY = event.rawY - dockDownRawY
+                    cancelDockHold()
+                    if (wasTriggered) {
+                        dockHoldTriggered = false
+                        view.isPressed = false
+                        true
+                    } else if (abs(deltaX) > dp(64) && abs(deltaX) > abs(deltaY) * 1.4f && tabManager.tabs.size > 1) {
                         val nextIdx = if (deltaX < 0) {
                             (tabManager.activeIndex + 1) % tabManager.tabs.size
                         } else {
                             (tabManager.activeIndex - 1 + tabManager.tabs.size) % tabManager.tabs.size
                         }
+                        view.isPressed = false
                         bottomBar.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                         tabManager.switchTo(nextIdx)
                         syncUi()
@@ -285,9 +359,38 @@ class MainActivity : AppCompatActivity() {
                         false
                     }
                 }
+                MotionEvent.ACTION_CANCEL -> {
+                    cancelDockHold()
+                    false
+                }
                 else -> false
             }
         }
+
+        // Prevent Android's 500ms text-selection toolbar from interrupting the 4s hold on Search bar
+        urlInput.setOnLongClickListener { dockHoldActive }
+
+        listOf<View>(
+            bottomBar,
+            findViewById(R.id.btnHome),
+            urlInputContainer,
+            urlInput,
+            btnReload,
+            btnTabs,
+            findViewById(R.id.btnMenu)
+        ).forEach { target ->
+            target.setOnTouchListener(dockTouchListener)
+        }
+
+        // Normal short tap on Tabs count opens Recent Tabs instantly
+        btnTabs.setOnClickListener {
+            openRecentsOverlay()
+        }
+    }
+
+    private fun hideSoftKeyboard() {
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(urlInput.windowToken, 0)
     }
 
     private fun applyCarouselScale(recyclerView: RecyclerView) {
@@ -1136,6 +1239,13 @@ class MainActivity : AppCompatActivity() {
             holder.fallbackText.text = safeTitle
             holder.hostLabel.text = if (tab.showingHome && hasSite) "$host · Tap to resume" else host
 
+            // Always reset card transforms so recycled holders never appear shifted or faded
+            holder.root.animate().cancel()
+            holder.root.translationY = 0f
+            holder.root.alpha = 1f
+            holder.root.scaleX = 1f
+            holder.root.scaleY = 1f
+
             val selectListener = View.OnClickListener {
                 val pos = holder.bindingAdapterPosition
                 if (pos != RecyclerView.NO_POSITION) onSelectTab(pos)
@@ -1146,10 +1256,130 @@ class MainActivity : AppCompatActivity() {
                 val pos = holder.bindingAdapterPosition
                 if (pos != RecyclerView.NO_POSITION) onCloseTab(pos)
             }
+
+            // Android Recent-Apps Style Swipe-Up to Close/Delete Tab Card
+            attachSwipeUpToClose(holder)
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        private fun attachSwipeUpToClose(holder: CardHolder) {
+            var downRawX = 0f
+            var downRawY = 0f
+            var draggingUp = false
+            var draggingSideways = false
+            var velocityTracker: VelocityTracker? = null
+            val touchSlop = dp(10).toFloat()
+            val closeThreshold = dp(105).toFloat()
+
+            val swipeTouchListener = View.OnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downRawX = event.rawX
+                        downRawY = event.rawY
+                        draggingUp = false
+                        draggingSideways = false
+                        velocityTracker?.recycle()
+                        velocityTracker = VelocityTracker.obtain().apply { addMovement(event) }
+                        false
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        velocityTracker?.addMovement(event)
+                        val dx = event.rawX - downRawX
+                        val dy = event.rawY - downRawY
+
+                        if (!draggingUp && !draggingSideways) {
+                            if (abs(dy) > touchSlop && abs(dy) > abs(dx) * 1.15f && dy < 0f) {
+                                draggingUp = true
+                                view.parent?.requestDisallowInterceptTouchEvent(true)
+                                recentsRecyclerView.requestDisallowInterceptTouchEvent(true)
+                            } else if (abs(dx) > touchSlop && abs(dx) >= abs(dy)) {
+                                draggingSideways = true
+                            }
+                        }
+
+                        if (draggingUp) {
+                            val clampedY = dy.coerceAtMost(dp(18).toFloat())
+                            val progress = (-clampedY / dp(260).toFloat()).coerceIn(0f, 1f)
+                            holder.root.translationY = clampedY
+                            holder.root.alpha = 1f - progress * 0.72f
+                            holder.root.scaleX = 1f - progress * 0.06f
+                            holder.root.scaleY = 1f - progress * 0.06f
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        velocityTracker?.addMovement(event)
+                        velocityTracker?.computeCurrentVelocity(1000)
+                        val yVelocity = velocityTracker?.yVelocity ?: 0f
+                        velocityTracker?.recycle()
+                        velocityTracker = null
+
+                        if (draggingUp) {
+                            val shouldClose = holder.root.translationY < -closeThreshold || yVelocity < -850f
+                            draggingUp = false
+                            if (shouldClose) {
+                                holder.root.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                val flyDistance = -(recentsRecyclerView.height.coerceAtLeast(dp(500))).toFloat()
+                                holder.root.animate()
+                                    .translationY(flyDistance)
+                                    .alpha(0f)
+                                    .scaleX(0.90f)
+                                    .scaleY(0.90f)
+                                    .setDuration(190L)
+                                    .withEndAction {
+                                        val pos = holder.bindingAdapterPosition
+                                        holder.root.translationY = 0f
+                                        holder.root.alpha = 1f
+                                        holder.root.scaleX = 1f
+                                        holder.root.scaleY = 1f
+                                        if (pos != RecyclerView.NO_POSITION) {
+                                            onCloseTab(pos)
+                                        }
+                                    }
+                                    .start()
+                            } else {
+                                holder.root.animate()
+                                    .translationY(0f)
+                                    .alpha(1f)
+                                    .scaleX(1f)
+                                    .scaleY(1f)
+                                    .setDuration(180L)
+                                    .start()
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        velocityTracker?.recycle()
+                        velocityTracker = null
+                        if (draggingUp) {
+                            draggingUp = false
+                            holder.root.animate()
+                                .translationY(0f)
+                                .alpha(1f)
+                                .scaleX(1f)
+                                .scaleY(1f)
+                                .setDuration(160L)
+                                .start()
+                        }
+                        false
+                    }
+                    else -> false
+                }
+            }
+
+            holder.previewFrame.setOnTouchListener(swipeTouchListener)
+            holder.titleView.setOnTouchListener(swipeTouchListener)
         }
     }
 
     companion object {
         private const val REQUEST_NOTIFICATIONS = 2001
+        private const val HOLD_OPEN_TABS_MS = 4000L
+        private const val HOLD_VISUAL_DELAY_MS = 220L
     }
 }

@@ -101,11 +101,26 @@ export function MobileBrowserFrame({
   const [newSiteUrl, setNewSiteUrl] = useState('');
   const [logoFailed, setLogoFailed] = useState(false);
   const [isHoldingTabs, setIsHoldingTabs] = useState(false);
+  const [holdSecondsLeft, setHoldSecondsLeft] = useState(4);
+  const [showHoldIndicator, setShowHoldIndicator] = useState(false);
+  const [dragTabId, setDragTabId] = useState<string | null>(null);
+  const [dragOffsetY, setDragOffsetY] = useState(0);
+  const [closingTabId, setClosingTabId] = useState<string | null>(null);
 
   const holdTimerRef = useRef<number | null>(null);
+  const holdShowTimerRef = useRef<number | null>(null);
+  const holdIntervalRef = useRef<number | null>(null);
   const holdTriggeredRef = useRef(false);
-  const dockSwipeStartXRef = useRef<number | null>(null);
+  const dockDownPosRef = useRef<{ x: number; y: number } | null>(null);
+  const addressInputRef = useRef<HTMLInputElement | null>(null);
   const carouselRef = useRef<HTMLDivElement | null>(null);
+  const cardDragRef = useRef<{
+    tabId: string;
+    startX: number;
+    startY: number;
+    axis: 'none' | 'x' | 'y';
+  } | null>(null);
+  const suppressCardClickRef = useRef(false);
 
   const hasUrl = Boolean(activeTab.url);
   const canGoBack = hasUrl && (activeTab.historyIndex > 0 || activeTab.historyStack.length > 0);
@@ -123,47 +138,75 @@ export function MobileBrowserFrame({
     }
   }, [sheet, activeTab.id]);
 
-  useEffect(() => {
-    return () => {
-      if (holdTimerRef.current) window.clearTimeout(holdTimerRef.current);
-    };
-  }, []);
-
   const clearHoldTimer = () => {
     if (holdTimerRef.current) {
       window.clearTimeout(holdTimerRef.current);
       holdTimerRef.current = null;
     }
+    if (holdShowTimerRef.current) {
+      window.clearTimeout(holdShowTimerRef.current);
+      holdShowTimerRef.current = null;
+    }
+    if (holdIntervalRef.current) {
+      window.clearInterval(holdIntervalRef.current);
+      holdIntervalRef.current = null;
+    }
     setIsHoldingTabs(false);
+    setShowHoldIndicator(false);
+    setHoldSecondsLeft(4);
   };
 
-  const handleTabsPointerDown = () => {
+  useEffect(() => {
+    return () => {
+      clearHoldTimer();
+    };
+  }, []);
+
+  const handleDockPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    clearHoldTimer();
     holdTriggeredRef.current = false;
+    dockDownPosRef.current = { x: e.clientX, y: e.clientY };
     setIsHoldingTabs(true);
+    setHoldSecondsLeft(4);
+
+    holdShowTimerRef.current = window.setTimeout(() => {
+      setShowHoldIndicator(true);
+    }, 220);
+
+    let remaining = 4;
+    holdIntervalRef.current = window.setInterval(() => {
+      remaining = Math.max(1, remaining - 1);
+      setHoldSecondsLeft(remaining);
+    }, 1000);
+
     holdTimerRef.current = window.setTimeout(() => {
       holdTriggeredRef.current = true;
-      setIsHoldingTabs(false);
+      clearHoldTimer();
+      addressInputRef.current?.blur();
+      setIsEditingAddress(false);
       setSheet('tabs');
-    }, 380);
+    }, 4000);
   };
 
-  const handleTabsPointerUp = () => {
-    const alreadyOpened = holdTriggeredRef.current;
-    clearHoldTimer();
-    if (!alreadyOpened) {
-      setSheet((prev) => (prev === 'tabs' ? 'none' : 'tabs'));
+  const handleDockPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dockDownPosRef.current) return;
+    const dx = e.clientX - dockDownPosRef.current.x;
+    const dy = e.clientY - dockDownPosRef.current.y;
+    if (Math.hypot(dx, dy) > 18) {
+      clearHoldTimer();
     }
   };
 
-  const handleDockPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    dockSwipeStartXRef.current = e.clientX;
-  };
-
   const handleDockPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (dockSwipeStartXRef.current === null) return;
-    const deltaX = e.clientX - dockSwipeStartXRef.current;
-    dockSwipeStartXRef.current = null;
-    if (Math.abs(deltaX) > 60 && tabs.length > 1) {
+    const start = dockDownPosRef.current;
+    dockDownPosRef.current = null;
+    const wasTriggered = holdTriggeredRef.current;
+    clearHoldTimer();
+
+    if (wasTriggered || !start) return;
+    const deltaX = e.clientX - start.x;
+    const deltaY = e.clientY - start.y;
+    if (Math.abs(deltaX) > 60 && Math.abs(deltaX) > Math.abs(deltaY) * 1.4 && tabs.length > 1) {
       const currentIdx = tabs.findIndex((t) => t.id === activeTab.id);
       const nextIdx =
         deltaX < 0
@@ -171,6 +214,74 @@ export function MobileBrowserFrame({
           : (currentIdx - 1 + tabs.length) % tabs.length;
       onSwitchTab(tabs[nextIdx].id);
     }
+  };
+
+  const handleDockClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (holdTriggeredRef.current) {
+      holdTriggeredRef.current = false;
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+
+  const handleCardPointerDown = (e: React.PointerEvent<HTMLDivElement>, tabId: string) => {
+    if ((e.target as HTMLElement).closest('button[aria-label^="Close "]')) return;
+    suppressCardClickRef.current = false;
+    cardDragRef.current = {
+      tabId,
+      startX: e.clientX,
+      startY: e.clientY,
+      axis: 'none',
+    };
+  };
+
+  const handleCardPointerMove = (e: React.PointerEvent<HTMLDivElement>, tabId: string) => {
+    const drag = cardDragRef.current;
+    if (!drag || drag.tabId !== tabId) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+
+    if (drag.axis === 'none') {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx) * 1.15 && dy < 0) {
+        drag.axis = 'y';
+        suppressCardClickRef.current = true;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        setDragTabId(tabId);
+      } else if (Math.abs(dx) > 10 && Math.abs(dx) >= Math.abs(dy)) {
+        drag.axis = 'x';
+      }
+    }
+
+    if (drag.axis === 'y') {
+      const clampedY = Math.min(18, dy);
+      setDragOffsetY(clampedY);
+    }
+  };
+
+  const handleCardPointerUp = (tabId: string) => {
+    const drag = cardDragRef.current;
+    cardDragRef.current = null;
+    if (!drag || drag.tabId !== tabId || drag.axis !== 'y') return;
+
+    if (dragOffsetY < -95) {
+      setClosingTabId(tabId);
+      setDragOffsetY(-480);
+      window.setTimeout(() => {
+        onCloseTab(tabId);
+        setClosingTabId(null);
+        setDragTabId(null);
+        setDragOffsetY(0);
+      }, 180);
+    } else {
+      setDragTabId(null);
+      setDragOffsetY(0);
+    }
+  };
+
+  const handleCardPointerCancel = () => {
+    cardDragRef.current = null;
+    setDragTabId(null);
+    setDragOffsetY(0);
   };
 
   const filteredHistory = useMemo(() => {
@@ -441,9 +552,12 @@ export function MobileBrowserFrame({
         {sheet === 'tabs' && (
           <div className="absolute inset-0 z-30 flex flex-col justify-between bg-[#0B0F17]/88 py-6 backdrop-blur-xl">
             <div className="flex items-center justify-between px-5">
-              <h3 className="font-display text-base font-bold text-white tabular-nums">
-                Open Tabs ({tabs.length})
-              </h3>
+              <div>
+                <h3 className="font-display text-base font-bold text-white tabular-nums">
+                  Open Tabs ({tabs.length})
+                </h3>
+                <p className="text-[11px] text-slate-400">Swipe up to close a tab</p>
+              </div>
               <button
                 type="button"
                 onClick={() => setSheet('none')}
@@ -460,16 +574,40 @@ export function MobileBrowserFrame({
             >
               {tabs.map((tab) => {
                 const isActive = tab.id === activeTab.id;
+                const isDraggingThis = dragTabId === tab.id;
+                const isClosingThis = closingTabId === tab.id;
                 const badgeColor = tab.isIncognito ? '#7C3AED' : config.accentColor;
                 const host = tab.url ? getDisplayHost(tab.url) : 'Speed Dial Home';
+                const dragProgress = isDraggingThis ? Math.min(1, Math.max(0, -dragOffsetY / 240)) : 0;
+                const cardOpacity = isClosingThis
+                  ? 0
+                  : isDraggingThis
+                    ? Math.max(0.25, 1 - dragProgress * 0.72)
+                    : isActive
+                      ? 1
+                      : 0.85;
+                const cardScale = isClosingThis
+                  ? 0.9
+                  : isDraggingThis
+                    ? 1 - dragProgress * 0.06
+                    : isActive
+                      ? 1
+                      : 0.93;
 
                 return (
                   <div
                     key={tab.id}
                     data-tab-card={tab.id}
-                    className={`flex h-full max-h-[430px] w-[262px] shrink-0 snap-center flex-col transition-transform duration-200 ${
-                      isActive ? 'scale-100 opacity-100' : 'scale-[0.93] opacity-85 hover:opacity-100'
-                    }`}
+                    onPointerDown={(e) => handleCardPointerDown(e, tab.id)}
+                    onPointerMove={(e) => handleCardPointerMove(e, tab.id)}
+                    onPointerUp={() => handleCardPointerUp(tab.id)}
+                    onPointerCancel={handleCardPointerCancel}
+                    style={{
+                      transform: `translateY(${isDraggingThis || isClosingThis ? dragOffsetY : 0}px) scale(${cardScale})`,
+                      opacity: cardOpacity,
+                      transition: isDraggingThis && !isClosingThis ? 'none' : 'transform 190ms ease, opacity 190ms ease',
+                    }}
+                    className="flex h-full max-h-[430px] w-[262px] shrink-0 snap-center touch-pan-x flex-col select-none"
                   >
                     <div className="mb-2.5 flex items-center gap-2.5 px-1">
                       {tab.isIncognito ? (
@@ -497,6 +635,10 @@ export function MobileBrowserFrame({
                       <button
                         type="button"
                         onClick={() => {
+                          if (suppressCardClickRef.current) {
+                            suppressCardClickRef.current = false;
+                            return;
+                          }
                           onSwitchTab(tab.id);
                           setSheet('none');
                         }}
@@ -517,6 +659,10 @@ export function MobileBrowserFrame({
                     <button
                       type="button"
                       onClick={() => {
+                        if (suppressCardClickRef.current) {
+                          suppressCardClickRef.current = false;
+                          return;
+                        }
                         onSwitchTab(tab.id);
                         setSheet('none');
                       }}
@@ -958,19 +1104,43 @@ export function MobileBrowserFrame({
         )}
 
         {/* Floating Minimal Bottom Omnibox Dock (NO < > Back/Forward arrows!) */}
-        <div className="shrink-0 px-3 pb-3 pt-1.5">
+        <div className="relative shrink-0 px-3 pb-3 pt-1.5">
+          {showHoldIndicator && (
+            <div className="pointer-events-none absolute -top-7 left-1/2 z-20 -translate-x-1/2 rounded-full border border-sky-400/40 bg-[#131A26]/95 px-3 py-1 text-[11px] font-semibold text-white shadow-lg tabular-nums">
+              Hold for tabs · {holdSecondsLeft}s
+            </div>
+          )}
+
           <div
             onPointerDown={handleDockPointerDown}
+            onPointerMove={handleDockPointerMove}
             onPointerUp={handleDockPointerUp}
-            onPointerCancel={() => {
-              dockSwipeStartXRef.current = null;
+            onPointerLeave={() => {
+              dockDownPosRef.current = null;
+              clearHoldTimer();
             }}
-            className={`flex h-14 items-center gap-1.5 rounded-[26px] border px-2 shadow-lg transition-colors ${
+            onPointerCancel={() => {
+              dockDownPosRef.current = null;
+              clearHoldTimer();
+            }}
+            onClickCapture={handleDockClickCapture}
+            className={`relative flex h-14 items-center gap-1.5 overflow-hidden rounded-[26px] border px-2 shadow-lg transition-colors ${
               activeTab.isIncognito
                 ? 'border-violet-500/40 bg-violet-950 text-white shadow-black/40'
                 : 'border-slate-200 bg-white text-slate-900 shadow-slate-900/10 dark:border-slate-700/80 dark:bg-[#131A26] dark:text-slate-100 dark:shadow-black/50'
             }`}
           >
+            {/* Slim charging progress bar across top edge of dock during 4s hold */}
+            <div
+              className="pointer-events-none absolute left-4 right-4 top-0 h-[3px] origin-left rounded-full"
+              style={{
+                backgroundColor: config.accentColor,
+                opacity: showHoldIndicator ? 1 : 0,
+                transform: showHoldIndicator ? 'scaleX(1)' : 'scaleX(0)',
+                transition: showHoldIndicator ? 'transform 3780ms linear' : 'none',
+              }}
+            />
+
             {/* Home */}
             <button
               type="button"
@@ -999,6 +1169,7 @@ export function MobileBrowserFrame({
                   <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
                 )}
                 <input
+                  ref={addressInputRef}
                   type="text"
                   value={isEditingAddress ? addressDraft : hasUrl ? getDisplayHost(activeTab.url) : ''}
                   onFocus={() => {
@@ -1025,21 +1196,22 @@ export function MobileBrowserFrame({
               </div>
             </form>
 
-            {/* Tap or Hold Tabs Counter */}
+            {/* Tap Tabs Counter (Hold anywhere on dock 4s also opens tabs) */}
             <button
               type="button"
-              onPointerDown={handleTabsPointerDown}
-              onPointerUp={handleTabsPointerUp}
-              onPointerLeave={clearHoldTimer}
-              onPointerCancel={clearHoldTimer}
-              aria-label={`Hold or tap tabs switcher, ${tabs.length} open`}
-              title="Tap or hold to switch tabs"
+              onClick={() => setSheet((prev) => (prev === 'tabs' ? 'none' : 'tabs'))}
+              aria-label={`Open tabs switcher, ${tabs.length} open`}
+              title="Tap for tabs · Hold anywhere on bar 4s"
               className={`flex h-10 w-9 shrink-0 items-center justify-center rounded-full transition-transform hover:bg-slate-100 dark:hover:bg-slate-800 ${
-                isHoldingTabs ? 'scale-90' : 'scale-100'
+                isHoldingTabs && showHoldIndicator ? 'scale-95' : 'scale-100'
               }`}
             >
               <span
-                style={isHoldingTabs ? { borderColor: config.accentColor, color: config.accentColor } : undefined}
+                style={
+                  isHoldingTabs && showHoldIndicator
+                    ? { borderColor: config.accentColor, color: config.accentColor }
+                    : undefined
+                }
                 className="flex h-6 w-6 items-center justify-center rounded-lg border-2 border-slate-700 text-[10.5px] font-bold text-slate-800 tabular-nums transition-colors dark:border-slate-200 dark:text-slate-100"
               >
                 {tabs.length}
@@ -1060,7 +1232,7 @@ export function MobileBrowserFrame({
       </div>
 
       <p className="mt-3 text-center text-[11.5px] text-slate-500 dark:text-slate-400">
-        फ्लोटिंग बॉटम डॉक · टैब बटन होल्ड/टैप करें · बाएँ/दाएँ स्वाइप से तुरंत टैब बदलें
+        बॉटम बार में कहीं भी 4 सेकंड होल्ड करें → टैब्स खुलेंगे · कार्ड को ऊपर स्वाइप करके टैब बंद करें
       </p>
     </div>
   );
