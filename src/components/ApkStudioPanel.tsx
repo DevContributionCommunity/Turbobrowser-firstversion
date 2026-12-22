@@ -142,7 +142,27 @@ export function ApkStudioPanel({
               onChange={(e) => onUpdateConfig({ adBlockEnabled: e.target.checked })}
               className="h-4 w-4 rounded accent-blue-600"
             />
-            <span>Enable built-in ad & tracker blocker</span>
+            <span>Ad & tracker shield (70+ networks + CSS)</span>
+          </label>
+
+          <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+            <input
+              type="checkbox"
+              checked={config.popupBlockEnabled}
+              onChange={(e) => onUpdateConfig({ popupBlockEnabled: e.target.checked })}
+              className="h-4 w-4 rounded accent-blue-600"
+            />
+            <span>Block auto pop-up tabs</span>
+          </label>
+
+          <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+            <input
+              type="checkbox"
+              checked={config.backgroundPlayEnabled}
+              onChange={(e) => onUpdateConfig({ backgroundPlayEnabled: e.target.checked })}
+              className="h-4 w-4 rounded accent-blue-600"
+            />
+            <span>Background audio playback</span>
           </label>
 
           <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-slate-700 dark:text-slate-300">

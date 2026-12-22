@@ -36,6 +36,8 @@ export const DEFAULT_CONFIG: BrowserConfig = {
   accentColor: '#3B82F6',
   searchEngine: 'google',
   adBlockEnabled: true,
+  popupBlockEnabled: true,
+  backgroundPlayEnabled: true,
   desktopModeDefault: false,
 };
 

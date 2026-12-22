@@ -1,9 +1,11 @@
 package com.turbobrowser.app
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Message
 import android.view.Gravity
@@ -28,6 +30,7 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import java.io.ByteArrayInputStream
 import java.net.URLEncoder
@@ -47,17 +50,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnBookmark: ImageButton
     private lateinit var btnBack: ImageButton
     private lateinit var btnForward: ImageButton
-
-    private val adHosts = setOf(
-        "doubleclick.net",
-        "googlesyndication.com",
-        "googleadservices.com",
-        "adservice.google.com",
-        "ads.pubmatic.com",
-        "taboola.com",
-        "outbrain.com",
-        "popads.net"
-    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,6 +85,24 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+    override fun onResume() {
+        super.onResume()
+        stopBackgroundService()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        val hasActivePage = !tabManager.activeTab?.url.isNullOrBlank() && tabManager.activeTab?.url != "about:blank"
+        if (store.backgroundPlayEnabled && hasActivePage && !isFinishing) {
+            startBackgroundServiceIfAllowed()
+        }
+    }
+
+    override fun onDestroy() {
+        stopBackgroundService()
+        super.onDestroy()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val incomingUrl = intent.dataString
@@ -102,9 +112,47 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun startBackgroundServiceIfAllowed() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+        try {
+            val serviceIntent = Intent(this, BackgroundPlayService::class.java)
+            ContextCompat.startForegroundService(this, serviceIntent)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun stopBackgroundService() {
+        try {
+            stopService(Intent(this, BackgroundPlayService::class.java))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                    REQUEST_NOTIFICATIONS
+                )
+            }
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun createConfiguredWebView(isIncognito: Boolean): WebView {
-        val webView = WebView(this)
+        val webView = BackgroundWebView(this) { store.backgroundPlayEnabled }
         val settings = webView.settings
 
         settings.javaScriptEnabled = true
@@ -120,7 +168,7 @@ class MainActivity : AppCompatActivity() {
 
         // Critical: Allows target="_blank" and window.open() to stay INSIDE TurboBrowser
         settings.setSupportMultipleWindows(true)
-        settings.javaScriptCanOpenWindowsAutomatically = true
+        settings.javaScriptCanOpenWindowsAutomatically = false
 
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         if (store.desktopMode) {
@@ -135,7 +183,6 @@ class MainActivity : AppCompatActivity() {
                 val uri = request?.url ?: return false
                 val scheme = uri.scheme?.lowercase() ?: ""
                 if (scheme == "http" || scheme == "https") {
-                    // Always keep normal web links inside TurboBrowser WebView
                     return false
                 }
                 return try {
@@ -147,9 +194,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                if (!store.adBlockEnabled) return super.shouldInterceptRequest(view, request)
-                val host = request?.url?.host?.lowercase() ?: return super.shouldInterceptRequest(view, request)
-                if (adHosts.any { host == it || host.endsWith(".$it") }) {
+                if (store.adBlockEnabled && AdBlockEngine.shouldBlock(request)) {
                     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                 }
                 return super.shouldInterceptRequest(view, request)
@@ -159,6 +204,9 @@ class MainActivity : AppCompatActivity() {
                 val tab = tabManager.tabs.find { it.webView === view }
                 if (tab != null && !url.isNullOrBlank()) {
                     tab.url = url
+                }
+                if (store.backgroundPlayEnabled) {
+                    view?.evaluateJavascript(AdBlockEngine.backgroundKeepAliveJs, null)
                 }
                 if (view === tabManager.activeTab?.webView) {
                     pageProgress.visibility = View.VISIBLE
@@ -174,6 +222,12 @@ class MainActivity : AppCompatActivity() {
                     if (!tab.isIncognito) {
                         store.addHistory(tab.title, tab.url)
                     }
+                }
+                if (store.adBlockEnabled) {
+                    view?.evaluateJavascript(AdBlockEngine.cosmeticFilterJs, null)
+                }
+                if (store.backgroundPlayEnabled) {
+                    view?.evaluateJavascript(AdBlockEngine.backgroundKeepAliveJs, null)
                 }
                 if (view === tabManager.activeTab?.webView) {
                     pageProgress.visibility = View.GONE
@@ -197,13 +251,16 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            // CRITICAL: Every link trying to open a new tab stays INSIDE TurboBrowser instead of Chrome!
+            // Intercepts new tab links inside TurboBrowser AND blocks automatic pop-up ads
             override fun onCreateWindow(
                 view: WebView?,
                 isDialog: Boolean,
                 isUserGesture: Boolean,
                 resultMsg: Message?
             ): Boolean {
+                if (store.popupBlockEnabled && !isUserGesture) {
+                    return false
+                }
                 val sourceIncognito = tabManager.tabs.find { it.webView === view }?.isIncognito ?: false
                 val newTab = tabManager.createTab(initialUrl = "", isIncognito = sourceIncognito, switchToTab = true)
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
@@ -430,13 +487,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showBrowserMenu() {
-        val adStatus = if (store.adBlockEnabled) "ON" else "OFF"
+        val adStatus = if (store.adBlockEnabled) "ON (${AdBlockEngine.blockedCount} blocked)" else "OFF"
+        val popupStatus = if (store.popupBlockEnabled) "ON" else "OFF"
+        val bgStatus = if (store.backgroundPlayEnabled) "ON" else "OFF"
         val desktopStatus = if (store.desktopMode) "ON" else "OFF"
         val options = arrayOf(
             "Bookmarks",
             "History",
             "New Private Tab",
-            "Ad Blocker: $adStatus",
+            "Ad & Tracker Shield: $adStatus",
+            "Pop-up Blocker: $popupStatus",
+            "Background Play: $bgStatus",
             "Desktop Site: $desktopStatus",
             "Add Website Shortcut"
         )
@@ -452,13 +513,38 @@ class MainActivity : AppCompatActivity() {
                     }
                     3 -> {
                         store.adBlockEnabled = !store.adBlockEnabled
-                        Toast.makeText(this, "Ad Blocker ${if (store.adBlockEnabled) "enabled" else "disabled"}", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            this,
+                            "Ad Shield ${if (store.adBlockEnabled) "ON" else "OFF"} — reload page to apply",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                     4 -> {
+                        store.popupBlockEnabled = !store.popupBlockEnabled
+                        Toast.makeText(
+                            this,
+                            "Pop-up Blocker ${if (store.popupBlockEnabled) "ON" else "OFF"}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    5 -> {
+                        store.backgroundPlayEnabled = !store.backgroundPlayEnabled
+                        if (store.backgroundPlayEnabled) {
+                            requestNotificationPermissionIfNeeded()
+                        } else {
+                            stopBackgroundService()
+                        }
+                        Toast.makeText(
+                            this,
+                            "Background Play ${if (store.backgroundPlayEnabled) "ON" else "OFF"}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    6 -> {
                         store.desktopMode = !store.desktopMode
                         Toast.makeText(this, "Desktop mode updated — open a new tab or reload", Toast.LENGTH_SHORT).show()
                     }
-                    5 -> showAddSiteDialog()
+                    7 -> showAddSiteDialog()
                 }
             }
             .show()
@@ -485,5 +571,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
         builder.show()
+    }
+
+    companion object {
+        private const val REQUEST_NOTIFICATIONS = 2001
     }
 }

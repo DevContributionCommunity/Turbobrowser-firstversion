@@ -7,6 +7,7 @@ import {
   Clock,
   ExternalLink,
   Globe,
+  Headphones,
   Home,
   Lock,
   Monitor,
@@ -15,6 +16,7 @@ import {
   RotateCw,
   Search,
   Shield,
+  ShieldAlert,
   Smartphone,
   Star,
   Trash2,
@@ -58,6 +60,8 @@ interface MobileBrowserFrameProps {
   onClearHistory: () => void;
   onToggleDesktopTab: () => void;
   onToggleAdBlock: () => void;
+  onTogglePopupBlock: () => void;
+  onToggleBackgroundPlay: () => void;
   onQuickAddSite: (name: string, url: string) => void;
 }
 
@@ -84,6 +88,8 @@ export function MobileBrowserFrame({
   onClearHistory,
   onToggleDesktopTab,
   onToggleAdBlock,
+  onTogglePopupBlock,
+  onToggleBackgroundPlay,
   onQuickAddSite,
 }: MobileBrowserFrameProps) {
   const [addressDraft, setAddressDraft] = useState('');
@@ -595,9 +601,21 @@ export function MobileBrowserFrame({
                     },
                     {
                       icon: Shield,
-                      label: 'Ad & Tracker Blocker',
+                      label: 'Ad & Tracker Shield',
                       meta: config.adBlockEnabled ? 'ON' : 'OFF',
                       action: () => onToggleAdBlock(),
+                    },
+                    {
+                      icon: ShieldAlert,
+                      label: 'Pop-up Blocker',
+                      meta: config.popupBlockEnabled ? 'ON' : 'OFF',
+                      action: () => onTogglePopupBlock(),
+                    },
+                    {
+                      icon: Headphones,
+                      label: 'Background Audio Play',
+                      meta: config.backgroundPlayEnabled ? 'ON' : 'OFF',
+                      action: () => onToggleBackgroundPlay(),
                     },
                     {
                       icon: activeTab.isDesktopMode ? Smartphone : Monitor,

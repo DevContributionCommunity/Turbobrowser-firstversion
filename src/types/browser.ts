@@ -46,6 +46,8 @@ export interface BrowserConfig {
   accentColor: string;
   searchEngine: SearchEngineId;
   adBlockEnabled: boolean;
+  popupBlockEnabled: boolean;
+  backgroundPlayEnabled: boolean;
   desktopModeDefault: boolean;
 }
 

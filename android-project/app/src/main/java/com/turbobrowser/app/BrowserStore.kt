@@ -27,6 +27,14 @@ class BrowserStore(context: Context) {
         get() = prefs.getBoolean("ad_block", true)
         set(value) = prefs.edit().putBoolean("ad_block", value).apply()
 
+    var popupBlockEnabled: Boolean
+        get() = prefs.getBoolean("popup_block", true)
+        set(value) = prefs.edit().putBoolean("popup_block", value).apply()
+
+    var backgroundPlayEnabled: Boolean
+        get() = prefs.getBoolean("background_play", true)
+        set(value) = prefs.edit().putBoolean("background_play", value).apply()
+
     var desktopMode: Boolean
         get() = prefs.getBoolean("desktop_mode", false)
         set(value) = prefs.edit().putBoolean("desktop_mode", value).apply()

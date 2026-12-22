@@ -57,9 +57,10 @@ function createEmptyTab(isIncognito = false, desktopDefault = false): BrowserTab
 }
 
 export default function App() {
-  const [config, setConfig] = useState<BrowserConfig>(() =>
-    readStorage<BrowserConfig>(STORAGE_KEYS.config, DEFAULT_CONFIG)
-  );
+  const [config, setConfig] = useState<BrowserConfig>(() => ({
+    ...DEFAULT_CONFIG,
+    ...readStorage<Partial<BrowserConfig>>(STORAGE_KEYS.config, {}),
+  }));
   const [quickSites, setQuickSites] = useState<QuickSite[]>(() =>
     readStorage<QuickSite[]>(STORAGE_KEYS.sites, DEFAULT_QUICK_SITES)
   );
@@ -424,7 +425,7 @@ export default function App() {
           </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#131A26]">
             <div className="text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
-              16
+              19
             </div>
             <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
               Android Kotlin & CI files ready
@@ -444,16 +445,16 @@ export default function App() {
               desc: 'हर टैब के लिए असली android.webkit.WebView — YouTube, Instagram, Google और सभी लॉगिन वेबसाइटें सीधे खुलती हैं।',
             },
             {
-              title: 'Internal New-Tab Control (No Chrome Hijack)',
-              desc: 'WebChromeClient.onCreateWindow() हर target="_blank" लिंक को पकड़कर TurboBrowser के अंदर ही नया टैब बनाता है।',
+              title: 'Internal New-Tab Control & Pop-up Blocker',
+              desc: 'यूज़र द्वारा क्लिक किए लिंक TurboBrowser के अंदर नए टैब में खुलते हैं, और अपने आप खुलने वाले पॉप-अप विज्ञापन ब्लॉक रहते हैं।',
             },
             {
-              title: 'Complete Navigation & Local Privacy',
-              desc: 'Smart URL/Search बार, Back, Forward, Refresh, History, Bookmarks, Incognito टैब और Host-based Ad Blocker।',
+              title: 'Advanced Ad & Tracker Shield (70+ Networks)',
+              desc: 'बड़ी ब्लॉकलिस्ट, URL फ़िल्टर, CSS कॉस्मेटिक विज्ञापन हाइडिंग और ब्लॉक किए गए रिक्वेस्ट की लाइव गिनती।',
             },
             {
-              title: 'One-Push GitHub Actions APK Build',
-              desc: 'कोड GitHub पर डालते ही Actions अपने आप app-debug.apk बनाकर डाउनलोड के लिए तैयार कर देता है।',
+              title: 'Background Audio Playback Service',
+              desc: 'Foreground mediaPlayback सेवा + WakeLock + Stop नोटिफिकेशन — स्क्रीन बंद या ऐप बदलने पर भी ऑडियो चालू रखने के लिए।',
             },
           ].map((item) => (
             <div key={item.title} className="px-5 py-3.5">
@@ -544,7 +545,15 @@ export default function App() {
               }
               onToggleAdBlock={() => {
                 setConfig((prev) => ({ ...prev, adBlockEnabled: !prev.adBlockEnabled }));
-                showToast(`Ad Blocker ${!config.adBlockEnabled ? 'enabled' : 'disabled'}`);
+                showToast(`Ad Shield ${!config.adBlockEnabled ? 'enabled' : 'disabled'}`);
+              }}
+              onTogglePopupBlock={() => {
+                setConfig((prev) => ({ ...prev, popupBlockEnabled: !prev.popupBlockEnabled }));
+                showToast(`Pop-up Blocker ${!config.popupBlockEnabled ? 'enabled' : 'disabled'}`);
+              }}
+              onToggleBackgroundPlay={() => {
+                setConfig((prev) => ({ ...prev, backgroundPlayEnabled: !prev.backgroundPlayEnabled }));
+                showToast(`Background Audio Play ${!config.backgroundPlayEnabled ? 'enabled' : 'disabled'}`);
               }}
               onQuickAddSite={(name, url) => handleAddSite(name, url, 'Tools', config.accentColor)}
             />
