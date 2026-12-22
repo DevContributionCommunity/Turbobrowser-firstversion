@@ -36,6 +36,7 @@ import {
   getDisplayHost,
   SEARCH_ENGINES,
 } from '../lib/browserUtils';
+import { SiteIcon } from './SiteIcon';
 
 const LOGO_SRC = '/src/assets/images/turbobrowser_logo_1797941989591.jpg';
 
@@ -279,12 +280,12 @@ export function MobileBrowserFrame({
                         onClick={() => onNavigate(site.url)}
                         className="group flex flex-col items-center gap-1.5 rounded-2xl p-1 transition-transform active:scale-95"
                       >
-                        <div
-                          className="flex h-13 w-13 items-center justify-center rounded-[18px] text-lg font-bold text-white shadow-sm transition-transform group-hover:-translate-y-0.5"
-                          style={{ backgroundColor: site.accent }}
-                        >
-                          {site.name.trim().charAt(0).toUpperCase()}
-                        </div>
+                        <SiteIcon
+                          name={site.name}
+                          url={site.url}
+                          fallbackColor={site.accent}
+                          className="h-13 w-13 rounded-[18px] transition-transform group-hover:-translate-y-0.5"
+                        />
                         <span className="w-full truncate text-center text-[11px] font-medium text-slate-700 dark:text-slate-300">
                           {site.name}
                         </span>
@@ -305,9 +306,15 @@ export function MobileBrowserFrame({
                           key={item.id}
                           type="button"
                           onClick={() => onNavigate(item.url)}
-                          className="flex min-h-[48px] w-full items-center justify-between rounded-2xl border border-slate-200 bg-white px-3.5 text-left transition-colors hover:bg-slate-50 dark:border-slate-800/80 dark:bg-[#131A26] dark:hover:bg-[#1B2434]"
+                          className="flex min-h-[48px] w-full items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white px-3 text-left transition-colors hover:bg-slate-50 dark:border-slate-800/80 dark:bg-[#131A26] dark:hover:bg-[#1B2434]"
                         >
-                          <div className="min-w-0 flex-1 pr-2">
+                          <SiteIcon
+                            name={item.title}
+                            url={item.url}
+                            fallbackColor={config.accentColor}
+                            className="h-8 w-8 shrink-0 rounded-xl [&>svg]:h-4 [&>svg]:w-4 [&>span]:text-sm"
+                          />
+                          <div className="min-w-0 flex-1 pr-1">
                             <div className="truncate text-xs font-semibold text-slate-900 dark:text-white">
                               {item.title}
                             </div>
@@ -367,12 +374,12 @@ export function MobileBrowserFrame({
                   <h3 className="font-display text-xl font-bold leading-snug text-slate-900 dark:text-white break-words">
                     {activeTab.title}
                   </h3>
-                  <div
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-bold text-white"
-                    style={accentBgStyle}
-                  >
-                    {deriveTitleFromUrl(activeTab.url).charAt(0).toUpperCase()}
-                  </div>
+                  <SiteIcon
+                    name={deriveTitleFromUrl(activeTab.url)}
+                    url={activeTab.url}
+                    fallbackColor={config.accentColor}
+                    className="h-10 w-10 shrink-0 rounded-xl [&>svg]:h-5 [&>svg]:w-5 [&>span]:text-base"
+                  />
                 </div>
 
                 <p className="mt-3 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
@@ -465,16 +472,28 @@ export function MobileBrowserFrame({
                     }`}
                   >
                     <div className="mb-2.5 flex items-center gap-2.5 px-1">
-                      <span
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold text-white shadow-sm"
-                        style={{ backgroundColor: badgeColor }}
-                      >
-                        {tab.isIncognito ? (
+                      {tab.isIncognito ? (
+                        <span
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold text-white shadow-sm"
+                          style={{ backgroundColor: badgeColor }}
+                        >
                           <EyeOff className="h-3.5 w-3.5" />
-                        ) : (
-                          tab.title.trim().charAt(0).toUpperCase() || 'T'
-                        )}
-                      </span>
+                        </span>
+                      ) : tab.url ? (
+                        <SiteIcon
+                          name={tab.title}
+                          url={tab.url}
+                          fallbackColor={badgeColor}
+                          className="h-7 w-7 shrink-0 rounded-lg [&>svg]:h-4 [&>svg]:w-4 [&>span]:text-xs"
+                        />
+                      ) : (
+                        <span
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold text-white shadow-sm"
+                          style={{ backgroundColor: badgeColor }}
+                        >
+                          {tab.title.trim().charAt(0).toUpperCase() || 'T'}
+                        </span>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
@@ -514,12 +533,12 @@ export function MobileBrowserFrame({
                       {tab.url ? (
                         <div className="flex flex-1 flex-col justify-between p-4">
                           <div className="space-y-3">
-                            <div
-                              className="inline-flex h-11 w-11 items-center justify-center rounded-2xl text-lg font-bold text-white"
-                              style={{ backgroundColor: badgeColor }}
-                            >
-                              {deriveTitleFromUrl(tab.url).charAt(0).toUpperCase()}
-                            </div>
+                            <SiteIcon
+                              name={deriveTitleFromUrl(tab.url)}
+                              url={tab.url}
+                              fallbackColor={badgeColor}
+                              className="h-11 w-11 rounded-2xl [&>svg]:h-5 [&>svg]:w-5 [&>span]:text-lg"
+                            />
                             <div className="font-display text-lg font-bold leading-snug text-white line-clamp-2">
                               {tab.title}
                             </div>
@@ -566,13 +585,13 @@ export function MobileBrowserFrame({
                           </div>
                           <div className="mt-5 grid w-full grid-cols-4 gap-2">
                             {quickSites.slice(0, 8).map((s) => (
-                              <div
+                              <SiteIcon
                                 key={s.id}
-                                className="flex h-9 items-center justify-center rounded-xl text-[11px] font-bold text-white"
-                                style={{ backgroundColor: s.accent }}
-                              >
-                                {s.name.charAt(0).toUpperCase()}
-                              </div>
+                                name={s.name}
+                                url={s.url}
+                                fallbackColor={s.accent}
+                                className="h-9 w-full rounded-xl [&>svg]:h-4 [&>svg]:w-4 [&>span]:text-xs"
+                              />
                             ))}
                           </div>
                         </div>

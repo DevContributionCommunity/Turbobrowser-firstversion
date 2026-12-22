@@ -12,9 +12,11 @@ data class BrowserTab(
     val id: String = UUID.randomUUID().toString(),
     var title: String = "New Tab",
     var url: String = "",
+    var showingHome: Boolean = true,
     val isIncognito: Boolean = false,
     val webView: WebView,
-    var previewBitmap: Bitmap? = null
+    var previewBitmap: Bitmap? = null,
+    var faviconBitmap: Bitmap? = null
 )
 
 class TabManager(
@@ -31,6 +33,7 @@ class TabManager(
 
     fun createTab(initialUrl: String = "", isIncognito: Boolean = false, switchToTab: Boolean = true): BrowserTab {
         captureActiveSnapshot()
+        val hasRealUrl = initialUrl.isNotBlank() && initialUrl != "about:blank"
         val webView = webViewFactory(isIncognito)
         webView.layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -40,8 +43,9 @@ class TabManager(
         container.addView(webView)
 
         val tab = BrowserTab(
-            title = if (isIncognito) "Private Tab" else "New Tab",
-            url = initialUrl,
+            title = if (hasRealUrl) FaviconLoader.hostOf(initialUrl).ifBlank { "Loading..." } else if (isIncognito) "Private Tab" else "New Tab",
+            url = if (hasRealUrl) initialUrl else "",
+            showingHome = !hasRealUrl,
             isIncognito = isIncognito,
             webView = webView
         )
@@ -49,7 +53,7 @@ class TabManager(
         if (switchToTab || activeIndex == -1) {
             switchTo(tabs.lastIndex)
         }
-        if (initialUrl.isNotBlank()) {
+        if (hasRealUrl) {
             webView.loadUrl(initialUrl)
         }
         return tab
@@ -71,6 +75,7 @@ class TabManager(
         val removed = tabs.removeAt(index)
         removed.previewBitmap?.recycle()
         removed.previewBitmap = null
+        removed.faviconBitmap = null
         container.removeView(removed.webView)
         removed.webView.stopLoading()
         removed.webView.destroy()
@@ -95,6 +100,7 @@ class TabManager(
         tabs.forEach {
             it.previewBitmap?.recycle()
             it.previewBitmap = null
+            it.faviconBitmap = null
             container.removeView(it.webView)
             it.webView.stopLoading()
             it.webView.destroy()
@@ -105,22 +111,18 @@ class TabManager(
     }
 
     /**
-     * Captures a lightweight RGB_565 thumbnail bitmap of the active WebView
-     * so the Recent-Apps horizontal tab carousel shows live page previews ultra fast.
+     * Captures a live WebView snapshot safely. Keeps the last good snapshot even
+     * when the user toggles back to Home so cards never turn blank or show about:blank.
      */
     fun captureActiveSnapshot() {
         val tab = activeTab ?: return
-        if (tab.url.isBlank() || tab.url == "about:blank") {
-            tab.previewBitmap?.recycle()
-            tab.previewBitmap = null
-            return
-        }
+        if (tab.showingHome || tab.url.isBlank() || tab.url == "about:blank") return
         val w = tab.webView.width
         val h = tab.webView.height
         if (w <= 0 || h <= 0) return
 
         try {
-            val scale = (360f / w.toFloat()).coerceAtMost(0.55f)
+            val scale = (380f / w.toFloat()).coerceAtMost(0.58f)
             val bmpW = (w * scale).toInt().coerceAtLeast(1)
             val bmpH = (h * scale).toInt().coerceAtLeast(1)
             val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.RGB_565)
@@ -130,7 +132,7 @@ class TabManager(
             tab.previewBitmap?.recycle()
             tab.previewBitmap = bitmap
         } catch (_: Exception) {
-            // Keep existing snapshot safely if draw fails during resize
+            // Preserve existing snapshot cleanly on transient draw errors
         }
     }
 }

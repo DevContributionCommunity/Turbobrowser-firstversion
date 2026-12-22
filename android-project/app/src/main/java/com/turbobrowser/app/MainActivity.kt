@@ -129,7 +129,6 @@ class MainActivity : AppCompatActivity() {
     private fun styleDockAndRecentsChrome() {
         val accentColor = ContextCompat.getColor(this, R.color.tb_accent)
 
-        // Floating rounded bottom omnibox dock
         bottomBar.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(28).toFloat()
@@ -137,14 +136,12 @@ class MainActivity : AppCompatActivity() {
             setStroke(dp(1), ContextCompat.getColor(this@MainActivity, R.color.tb_border))
         }
 
-        // Inner pill for URL / Search field
         urlInputContainer.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(20).toFloat()
             setColor(ContextCompat.getColor(this@MainActivity, R.color.tb_surface_elevated))
         }
 
-        // Crisp rounded square outline for tab counter
         btnTabs.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(9).toFloat()
@@ -152,7 +149,6 @@ class MainActivity : AppCompatActivity() {
             setStroke(dp(2), ContextCompat.getColor(this@MainActivity, R.color.tb_text_primary))
         }
 
-        // Frosted circular Close All button matching Android Recents
         recentsCloseAllBtn.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(Color.parseColor("#3DFFFFFF"))
@@ -189,7 +185,12 @@ class MainActivity : AppCompatActivity() {
         recentsAdapter = RecentsCarouselAdapter(
             cardWidth = cardW,
             onSelectTab = { index ->
+                val tab = tabManager.tabs.getOrNull(index)
                 tabManager.switchTo(index)
+                // Tapping a card that has a website opens directly back into the live site!
+                if (tab != null && tab.url.isNotBlank() && tab.url != "about:blank") {
+                    tab.showingHome = false
+                }
                 syncUi()
                 closeRecentsOverlay()
             },
@@ -231,7 +232,6 @@ class MainActivity : AppCompatActivity() {
             closeRecentsOverlay()
         }
 
-        // Ultra-fast tap OR 0.38s hold on tab counter opens Recent-Apps horizontal carousel
         var holdTriggered = false
         val holdRunnable = Runnable {
             holdTriggered = true
@@ -262,7 +262,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Swipe left/right on floating dock to switch tabs immediately
         var startX = 0f
         bottomBar.setOnTouchListener { _, event ->
             when (event.actionMasked) {
@@ -365,8 +364,7 @@ class MainActivity : AppCompatActivity() {
             if (!granted) return
         }
         try {
-            val serviceIntent = Intent(this, BackgroundPlayService::class.java)
-            ContextCompat.startForegroundService(this, serviceIntent)
+            ContextCompat.startForegroundService(this, Intent(this, BackgroundPlayService::class.java))
         } catch (_: Exception) {
         }
     }
@@ -442,8 +440,13 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                // CRITICAL FIX: Never let about:blank overwrite a tab's real URL or title!
+                if (url.isNullOrBlank() || url == "about:blank") return
                 val tab = tabManager.tabs.find { it.webView === view }
-                if (tab != null && !url.isNullOrBlank()) tab.url = url
+                if (tab != null) {
+                    tab.url = url
+                    tab.showingHome = false
+                }
                 if (store.backgroundPlayEnabled) {
                     view?.evaluateJavascript(AdBlockEngine.backgroundKeepAliveJs, null)
                 }
@@ -453,11 +456,24 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                if (url.isNullOrBlank() || url == "about:blank") return
+                if (view === tabManager.activeTab?.webView) {
+                    uiHandler.postDelayed({ tabManager.captureActiveSnapshot() }, 280L)
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
+                if (url.isNullOrBlank() || url == "about:blank") return
                 val tab = tabManager.tabs.find { it.webView === view }
-                if (tab != null && !url.isNullOrBlank()) {
+                if (tab != null) {
                     tab.url = url
-                    tab.title = view?.title?.ifBlank { url } ?: url
+                    val pageTitle = view?.title?.trim().orEmpty()
+                    if (pageTitle.isNotBlank() && pageTitle != "about:blank") {
+                        tab.title = pageTitle
+                    } else {
+                        tab.title = FaviconLoader.hostOf(url).ifBlank { url }
+                    }
                     if (!tab.isIncognito) store.addHistory(tab.title, tab.url)
                 }
                 if (store.adBlockEnabled) {
@@ -469,7 +485,7 @@ class MainActivity : AppCompatActivity() {
                 if (view === tabManager.activeTab?.webView) {
                     pageProgress.visibility = View.GONE
                     syncUi()
-                    uiHandler.postDelayed({ tabManager.captureActiveSnapshot() }, 250L)
+                    uiHandler.postDelayed({ tabManager.captureActiveSnapshot() }, 350L)
                 }
             }
         }
@@ -483,8 +499,21 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onReceivedTitle(view: WebView?, title: String?) {
+                val cleaned = title?.trim().orEmpty()
+                if (cleaned.isBlank() || cleaned == "about:blank") return
                 val tab = tabManager.tabs.find { it.webView === view }
-                if (tab != null && !title.isNullOrBlank()) tab.title = title
+                if (tab != null) {
+                    tab.title = cleaned
+                }
+            }
+
+            override fun onReceivedIcon(view: WebView?, icon: Bitmap?) {
+                if (icon == null || icon.isRecycled) return
+                val tab = tabManager.tabs.find { it.webView === view }
+                if (tab != null) {
+                    tab.faviconBitmap = icon
+                    FaviconLoader.putCached(tab.url, icon)
+                }
             }
 
             override fun onCreateWindow(
@@ -496,6 +525,7 @@ class MainActivity : AppCompatActivity() {
                 if (store.popupBlockEnabled && !isUserGesture) return false
                 val sourceIncognito = tabManager.tabs.find { it.webView === view }?.isIncognito ?: false
                 val newTab = tabManager.createTab(initialUrl = "", isIncognito = sourceIncognito, switchToTab = true)
+                newTab.showingHome = false
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                 transport.webView = newTab.webView
                 resultMsg.sendToTarget()
@@ -508,20 +538,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupControls() {
+        // Non-destructive Home toggle: keeps the live site & history stack intact!
+        // Tap once -> shows Speed Dial Home. Tap again -> returns straight back to your site!
         findViewById<ImageButton>(R.id.btnHome).setOnClickListener {
-            tabManager.activeTab?.let {
-                it.url = ""
-                it.title = if (it.isIncognito) "Private Tab" else "New Tab"
-                it.previewBitmap?.recycle()
-                it.previewBitmap = null
-                it.webView.loadUrl("about:blank")
+            val active = tabManager.activeTab ?: return@setOnClickListener
+            if (!active.showingHome) {
+                tabManager.captureActiveSnapshot()
+                active.showingHome = true
+            } else if (active.url.isNotBlank() && active.url != "about:blank") {
+                active.showingHome = false
             }
             syncUi()
         }
 
         btnReload.setOnClickListener {
             val active = tabManager.activeTab ?: return@setOnClickListener
-            if (active.url.isNotBlank()) active.webView.reload()
+            if (active.url.isNotBlank() && active.url != "about:blank") {
+                active.showingHome = false
+                active.webView.reload()
+                syncUi()
+            }
         }
 
         findViewById<ImageButton>(R.id.btnMenu).setOnClickListener { showBrowserMenu() }
@@ -543,6 +579,10 @@ class MainActivity : AppCompatActivity() {
         val target = resolveInputToUrl(rawInput)
         val active = tabManager.activeTab ?: tabManager.createTab()
         active.url = target
+        active.showingHome = false
+        active.title = FaviconLoader.hostOf(target).ifBlank { target }
+        active.previewBitmap?.recycle()
+        active.previewBitmap = null
         active.webView.loadUrl(target)
         urlInput.clearFocus()
         syncUi()
@@ -558,12 +598,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleBackAction() {
         val active = tabManager.activeTab ?: return
-        if (active.url.isNotBlank() && active.webView.canGoBack()) {
+        if (!active.showingHome && active.webView.canGoBack()) {
             active.webView.goBack()
-        } else if (active.url.isNotBlank()) {
-            active.url = ""
-            active.title = if (active.isIncognito) "Private Tab" else "New Tab"
-            active.webView.loadUrl("about:blank")
+        } else if (!active.showingHome && active.url.isNotBlank()) {
+            // Keep snapshot & full WebView history intact — NEVER destroy it with about:blank!
+            tabManager.captureActiveSnapshot()
+            active.showingHome = true
+        } else if (active.showingHome && active.url.isNotBlank()) {
+            finish()
         } else {
             finish()
         }
@@ -572,18 +614,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun syncUi() {
         val active = tabManager.activeTab
-        val hasUrl = !active?.url.isNullOrBlank() && active?.url != "about:blank"
+        val hasRealUrl = !active?.url.isNullOrBlank() && active?.url != "about:blank"
+        val showWeb = active != null && !active.showingHome && hasRealUrl
 
-        homeScreen.visibility = if (hasUrl) View.GONE else View.VISIBLE
-        webViewContainer.visibility = if (hasUrl) View.VISIBLE else View.GONE
-        btnReload.visibility = if (hasUrl) View.VISIBLE else View.GONE
+        homeScreen.visibility = if (showWeb) View.GONE else View.VISIBLE
+        webViewContainer.visibility = if (showWeb) View.VISIBLE else View.GONE
+        btnReload.visibility = if (showWeb) View.VISIBLE else View.GONE
 
-        val displayHost = if (hasUrl) {
-            try {
-                Uri.parse(active?.url).host?.removePrefix("www.") ?: active?.url.orEmpty()
-            } catch (_: Exception) {
-                active?.url.orEmpty()
-            }
+        val displayHost = if (showWeb) {
+            FaviconLoader.hostOf(active?.url.orEmpty()).ifBlank { active?.url.orEmpty() }
         } else {
             ""
         }
@@ -592,7 +631,6 @@ class MainActivity : AppCompatActivity() {
         }
         btnTabs.text = tabManager.tabs.size.toString()
 
-        // Tint dock subtly violet in Private mode
         val dockBg = bottomBar.background as? GradientDrawable
         dockBg?.setColor(
             if (active?.isIncognito == true) Color.parseColor("#2E1065")
@@ -605,7 +643,6 @@ class MainActivity : AppCompatActivity() {
         val sites = store.getQuickSites()
         val surfaceColor = ContextCompat.getColor(this, R.color.tb_surface)
         val borderColor = ContextCompat.getColor(this, R.color.tb_border)
-        val accentColor = ContextCompat.getColor(this, R.color.tb_accent)
 
         for (site in sites) {
             val row = LinearLayout(this).apply {
@@ -625,18 +662,50 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener { navigateActiveTab(site.url) }
             }
 
-            val badge = TextView(this).apply {
-                text = site.name.trim().firstOrNull()?.uppercase() ?: "W"
-                textSize = 15f
-                gravity = Gravity.CENTER
-                setTextColor(Color.WHITE)
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            // Rounded icon tile: shows crisp brand color immediately + loads real website favicon!
+            val iconFrame = FrameLayout(this).apply {
+                clipToOutline = true
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = dp(12).toFloat()
-                    setColor(accentColor)
+                    setColor(FaviconLoader.brandColorFor(site.url.ifBlank { site.name }))
                 }
-                layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+                layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
+            }
+
+            val letterFallback = TextView(this).apply {
+                text = site.name.trim().firstOrNull()?.uppercase() ?: "W"
+                textSize = 16f
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            }
+
+            val faviconView = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(dp(6), dp(6), dp(6), dp(6))
+                visibility = View.GONE
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            }
+
+            iconFrame.addView(letterFallback)
+            iconFrame.addView(faviconView)
+
+            FaviconLoader.loadInto(site.url, faviconView) {
+                iconFrame.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.WHITE)
+                }
+                letterFallback.visibility = View.GONE
+                faviconView.visibility = View.VISIBLE
             }
 
             val textStack = LinearLayout(this).apply {
@@ -653,7 +722,7 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tb_text_primary))
             })
             textStack.addView(TextView(this).apply {
-                text = try { Uri.parse(site.url).host?.removePrefix("www.") ?: site.url } catch (_: Exception) { site.url }
+                text = FaviconLoader.hostOf(site.url).ifBlank { site.url }
                 textSize = 12f
                 setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tb_text_secondary))
             })
@@ -671,7 +740,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            row.addView(badge)
+            row.addView(iconFrame)
             row.addView(textStack)
             row.addView(deleteBtn)
             quickSitesContainer.addView(row)
@@ -719,6 +788,7 @@ class MainActivity : AppCompatActivity() {
             "New Tab",
             "New Private Tab",
             if (isSaved) "Remove Bookmark" else "Bookmark This Page",
+            "Go Back (Previous Site)",
             "Go Forward",
             "Bookmarks",
             "History",
@@ -749,33 +819,45 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                     3 -> {
+                        if (active != null && active.showingHome && hasUrl) {
+                            active.showingHome = false
+                            syncUi()
+                        } else if (active?.webView?.canGoBack() == true) {
+                            active.webView.goBack()
+                            syncUi()
+                        } else {
+                            Toast.makeText(this, "No previous page", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    4 -> {
                         if (active?.webView?.canGoForward() == true) {
+                            active.showingHome = false
                             active.webView.goForward()
                             syncUi()
                         } else {
                             Toast.makeText(this, "No forward page", Toast.LENGTH_SHORT).show()
                         }
                     }
-                    4 -> showEntriesDialog("Bookmarks", store.getBookmarks(), isHistory = false)
-                    5 -> showEntriesDialog("History", store.getHistory(), isHistory = true)
-                    6 -> {
+                    5 -> showEntriesDialog("Bookmarks", store.getBookmarks(), isHistory = false)
+                    6 -> showEntriesDialog("History", store.getHistory(), isHistory = true)
+                    7 -> {
                         store.adBlockEnabled = !store.adBlockEnabled
                         Toast.makeText(this, "Ad Shield ${if (store.adBlockEnabled) "ON" else "OFF"} — reload page to apply", Toast.LENGTH_SHORT).show()
                     }
-                    7 -> {
+                    8 -> {
                         store.popupBlockEnabled = !store.popupBlockEnabled
                         Toast.makeText(this, "Pop-up Blocker ${if (store.popupBlockEnabled) "ON" else "OFF"}", Toast.LENGTH_SHORT).show()
                     }
-                    8 -> {
+                    9 -> {
                         store.backgroundPlayEnabled = !store.backgroundPlayEnabled
                         if (store.backgroundPlayEnabled) requestNotificationPermissionIfNeeded() else stopBackgroundService()
                         Toast.makeText(this, "Background Play ${if (store.backgroundPlayEnabled) "ON" else "OFF"}", Toast.LENGTH_SHORT).show()
                     }
-                    9 -> {
+                    10 -> {
                         store.desktopMode = !store.desktopMode
                         Toast.makeText(this, "Desktop mode updated — open a new tab or reload", Toast.LENGTH_SHORT).show()
                     }
-                    10 -> showAddSiteDialog()
+                    11 -> showAddSiteDialog()
                 }
             }
             .show()
@@ -804,7 +886,7 @@ class MainActivity : AppCompatActivity() {
         builder.show()
     }
 
-    // Android Recent-Apps Style Horizontal Card Adapter
+    // Android Recent-Apps Style Horizontal Card Adapter with REAL Favicons & Snapshots
     private inner class RecentsCarouselAdapter(
         private val cardWidth: Int,
         private val onSelectTab: (Int) -> Unit,
@@ -813,11 +895,14 @@ class MainActivity : AppCompatActivity() {
 
         inner class CardHolder(
             val root: LinearLayout,
-            val iconBadge: TextView,
+            val iconFrame: FrameLayout,
+            val iconBadgeText: TextView,
+            val iconBadgeImg: ImageView,
             val titleView: TextView,
             val closeBtn: ImageButton,
             val previewFrame: FrameLayout,
             val previewImage: ImageView,
+            val fallbackIcon: ImageView,
             val fallbackText: TextView,
             val hostLabel: TextView
         ) : RecyclerView.ViewHolder(root)
@@ -845,13 +930,34 @@ class MainActivity : AppCompatActivity() {
                 )
             }
 
-            val iconBadge = TextView(parent.context).apply {
+            val iconFrame = FrameLayout(parent.context).apply {
+                clipToOutline = true
+                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+            }
+
+            val iconBadgeText = TextView(parent.context).apply {
                 gravity = Gravity.CENTER
                 textSize = 13f
                 setTextColor(Color.WHITE)
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
-                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
             }
+
+            val iconBadgeImg = ImageView(parent.context).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(dp(3), dp(3), dp(3), dp(3))
+                visibility = View.GONE
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            }
+
+            iconFrame.addView(iconBadgeText)
+            iconFrame.addView(iconBadgeImg)
 
             val titleView = TextView(parent.context).apply {
                 textSize = 14f
@@ -873,7 +979,7 @@ class MainActivity : AppCompatActivity() {
                 contentDescription = "Close tab"
             }
 
-            header.addView(iconBadge)
+            header.addView(iconFrame)
             header.addView(titleView)
             header.addView(closeBtn)
 
@@ -904,11 +1010,20 @@ class MainActivity : AppCompatActivity() {
                 )
             }
 
+            val fallbackIcon = ImageView(parent.context).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(56), dp(56)).apply {
+                    bottomMargin = dp(14)
+                }
+            }
+
             val fallbackText = TextView(parent.context).apply {
                 textSize = 18f
                 setTextColor(Color.parseColor("#F1F5F9"))
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 gravity = Gravity.CENTER
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
             }
 
             val hostLabel = TextView(parent.context).apply {
@@ -920,9 +1035,10 @@ class MainActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(8) }
+                ).apply { topMargin = dp(6) }
             }
 
+            fallbackStack.addView(fallbackIcon)
             fallbackStack.addView(fallbackText)
             fallbackStack.addView(hostLabel)
             previewFrame.addView(fallbackStack)
@@ -931,7 +1047,10 @@ class MainActivity : AppCompatActivity() {
             root.addView(header)
             root.addView(previewFrame)
 
-            return CardHolder(root, iconBadge, titleView, closeBtn, previewFrame, previewImage, fallbackText, hostLabel)
+            return CardHolder(
+                root, iconFrame, iconBadgeText, iconBadgeImg, titleView,
+                closeBtn, previewFrame, previewImage, fallbackIcon, fallbackText, hostLabel
+            )
         }
 
         override fun getItemCount(): Int = tabManager.tabs.size
@@ -939,20 +1058,61 @@ class MainActivity : AppCompatActivity() {
         override fun onBindViewHolder(holder: CardHolder, position: Int) {
             val tab = tabManager.tabs[position]
             val isActive = position == tabManager.activeIndex
+            val hasSite = tab.url.isNotBlank() && tab.url != "about:blank"
+            val host = if (hasSite) FaviconLoader.hostOf(tab.url).ifBlank { tab.url } else "Speed Dial Home"
             val badgeColor = if (tab.isIncognito) {
                 ContextCompat.getColor(this@MainActivity, R.color.tb_incognito)
+            } else if (hasSite) {
+                FaviconLoader.brandColorFor(tab.url)
             } else {
                 ContextCompat.getColor(this@MainActivity, R.color.tb_accent)
             }
 
-            holder.iconBadge.background = GradientDrawable().apply {
+            val safeTitle = if (tab.title == "about:blank" || tab.title.isBlank()) {
+                if (hasSite) host else if (tab.isIncognito) "Private Tab" else "Home"
+            } else {
+                tab.title
+            }
+
+            holder.iconFrame.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(8).toFloat()
                 setColor(badgeColor)
             }
-            val monogram = if (tab.isIncognito) "P" else tab.title.trim().firstOrNull()?.uppercase() ?: "T"
-            holder.iconBadge.text = monogram
-            holder.titleView.text = if (tab.isIncognito) "Private · ${tab.title}" else tab.title
+            holder.iconBadgeText.text = if (tab.isIncognito) "P" else safeTitle.trim().firstOrNull()?.uppercase() ?: "T"
+            holder.iconBadgeText.visibility = View.VISIBLE
+            holder.iconBadgeImg.setImageDrawable(null)
+            holder.iconBadgeImg.visibility = View.GONE
+
+            val knownIcon = tab.faviconBitmap ?: FaviconLoader.getCached(tab.url)
+            if (knownIcon != null && !knownIcon.isRecycled) {
+                holder.iconFrame.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(8).toFloat()
+                    setColor(Color.WHITE)
+                }
+                holder.iconBadgeImg.setImageBitmap(knownIcon)
+                holder.iconBadgeImg.visibility = View.VISIBLE
+                holder.iconBadgeText.visibility = View.GONE
+                holder.fallbackIcon.setImageBitmap(knownIcon)
+            } else if (hasSite) {
+                holder.fallbackIcon.setImageResource(R.drawable.ic_launcher_turbo)
+                FaviconLoader.loadInto(tab.url, holder.iconBadgeImg) { bmp ->
+                    tab.faviconBitmap = bmp
+                    holder.iconFrame.background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(8).toFloat()
+                        setColor(Color.WHITE)
+                    }
+                    holder.iconBadgeImg.visibility = View.VISIBLE
+                    holder.iconBadgeText.visibility = View.GONE
+                    holder.fallbackIcon.setImageBitmap(bmp)
+                }
+            } else {
+                holder.fallbackIcon.setImageResource(R.drawable.ic_launcher_turbo)
+            }
+
+            holder.titleView.text = if (tab.isIncognito) "Private · $safeTitle" else safeTitle
 
             holder.previewFrame.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
@@ -960,12 +1120,12 @@ class MainActivity : AppCompatActivity() {
                 setColor(ContextCompat.getColor(this@MainActivity, R.color.tb_surface))
                 setStroke(
                     dp(if (isActive) 2 else 1),
-                    if (isActive) badgeColor else Color.parseColor("#334155")
+                    if (isActive) ContextCompat.getColor(this@MainActivity, R.color.tb_accent) else Color.parseColor("#334155")
                 )
             }
 
             val bmp = tab.previewBitmap
-            if (bmp != null && !bmp.isRecycled) {
+            if (bmp != null && !bmp.isRecycled && hasSite) {
                 holder.previewImage.setImageBitmap(bmp)
                 holder.previewImage.visibility = View.VISIBLE
             } else {
@@ -973,13 +1133,8 @@ class MainActivity : AppCompatActivity() {
                 holder.previewImage.visibility = View.GONE
             }
 
-            val host = try {
-                if (tab.url.isNotBlank()) Uri.parse(tab.url).host ?: tab.url else "Speed Dial Home"
-            } catch (_: Exception) {
-                tab.url.ifBlank { "Speed Dial Home" }
-            }
-            holder.fallbackText.text = tab.title
-            holder.hostLabel.text = host
+            holder.fallbackText.text = safeTitle
+            holder.hostLabel.text = if (tab.showingHome && hasSite) "$host · Tap to resume" else host
 
             val selectListener = View.OnClickListener {
                 val pos = holder.bindingAdapterPosition

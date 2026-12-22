@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ExternalLink, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
 import type { QuickSite, SiteCategory } from '../types/browser';
 import { ACCENT_SWATCHES, getDisplayHost } from '../lib/browserUtils';
+import { SiteIcon } from './SiteIcon';
 
 const CATEGORIES: SiteCategory[] = ['All', 'Search', 'Video', 'Social', 'News', 'Tools'];
 
@@ -200,12 +201,12 @@ export function QuickSitesManager({
                 onClick={() => onOpenSite(site.url)}
                 className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
               >
-                <div
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-bold text-white"
-                  style={{ backgroundColor: site.accent }}
-                >
-                  {site.name.trim().charAt(0).toUpperCase()}
-                </div>
+                <SiteIcon
+                  name={site.name}
+                  url={site.url}
+                  fallbackColor={site.accent}
+                  className="h-10 w-10 shrink-0 rounded-xl [&>svg]:h-5 [&>svg]:w-5 [&>span]:text-base"
+                />
                 <div className="min-w-0">
                   <div className="truncate text-sm font-semibold text-slate-900 dark:text-white">
                     {site.name}

@@ -5,6 +5,7 @@ import { sanitizePackageId, SEARCH_ENGINES } from './browserUtils';
 import workflowRaw from '../../.github/workflows/build-apk.yml?raw';
 import mainActivityRaw from '../../android-project/app/src/main/java/com/turbobrowser/app/MainActivity.kt?raw';
 import tabManagerRaw from '../../android-project/app/src/main/java/com/turbobrowser/app/TabManager.kt?raw';
+import faviconLoaderRaw from '../../android-project/app/src/main/java/com/turbobrowser/app/FaviconLoader.kt?raw';
 import browserStoreRaw from '../../android-project/app/src/main/java/com/turbobrowser/app/BrowserStore.kt?raw';
 import adBlockEngineRaw from '../../android-project/app/src/main/java/com/turbobrowser/app/AdBlockEngine.kt?raw';
 import backgroundWebViewRaw from '../../android-project/app/src/main/java/com/turbobrowser/app/BackgroundWebView.kt?raw';
@@ -151,8 +152,15 @@ Package ID: \`${pkg}\`
       path: `android-project/app/src/main/java/${pkgPath}/TabManager.kt`,
       language: 'kotlin',
       label: 'TabManager.kt',
-      summary: 'Native multi-tab manager holding real WebView instances inside a FrameLayout stack.',
+      summary: 'Native multi-tab manager keeping live WebViews, snapshots, and non-destructive Home state.',
       content: applyPackage(tabManagerRaw, pkg),
+    },
+    {
+      path: `android-project/app/src/main/java/${pkgPath}/FaviconLoader.kt`,
+      language: 'kotlin',
+      label: 'FaviconLoader.kt',
+      summary: 'Async real website favicon loader with LruCache and distinct brand color fallbacks.',
+      content: applyPackage(faviconLoaderRaw, pkg),
     },
     {
       path: `android-project/app/src/main/java/${pkgPath}/BrowserStore.kt`,
