@@ -136,7 +136,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="32dp"
                         android:gravity="center"
-                        android:text="Long-press any icon to remove · Hold bottom bar 1s for tabs"
+                        android:text="Long-press any icon to remove · Hold bottom bar 0.5s for tabs"
                         android:textColor="#64748B"
                         android:textSize="11sp" />
                 </LinearLayout>
@@ -232,7 +232,7 @@
                             android:visibility="gone" />
                     </LinearLayout>
 
-                    <!-- Tab Count Switcher (Tap OR hold anywhere on dock 1s) -->
+                    <!-- Tab Count Switcher (Tap OR hold anywhere on dock 0.5s) -->
                     <Button
                         android:id="@+id/btnTabs"
                         style="?attr/borderlessButtonStyle"
@@ -261,7 +261,7 @@
                         android:tint="@color/tb_text_primary" />
                 </LinearLayout>
 
-                <!-- Slim charging bar filling smoothly during 1s hold anywhere on bottom dock -->
+                <!-- Slim charging bar filling smoothly during 0.5s hold anywhere on bottom dock -->
                 <View
                     android:id="@+id/dockHoldProgress"
                     android:layout_width="match_parent"

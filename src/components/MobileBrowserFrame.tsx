@@ -163,7 +163,7 @@ export function MobileBrowserFrame({
 
     holdShowTimerRef.current = window.setTimeout(() => {
       setShowHoldIndicator(true);
-    }, 120);
+    }, 90);
 
     holdTimerRef.current = window.setTimeout(() => {
       holdTriggeredRef.current = true;
@@ -171,7 +171,7 @@ export function MobileBrowserFrame({
       addressInputRef.current?.blur();
       setIsEditingAddress(false);
       setSheet('tabs');
-    }, 1000);
+    }, 500);
   };
 
   const handleDockPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1120,14 +1120,14 @@ export function MobileBrowserFrame({
                 : 'border-slate-200 bg-white text-slate-900 shadow-slate-900/10 dark:border-slate-700/80 dark:bg-[#131A26] dark:text-slate-100 dark:shadow-black/50'
             }`}
           >
-            {/* Slim charging progress bar across top edge of dock during 1s hold */}
+            {/* Slim charging progress bar across top edge of dock during 0.5s hold */}
             <div
               className="pointer-events-none absolute left-4 right-4 top-0 h-[3px] origin-left rounded-full"
               style={{
                 backgroundColor: config.accentColor,
                 opacity: showHoldIndicator ? 1 : 0,
                 transform: showHoldIndicator ? 'scaleX(1)' : 'scaleX(0)',
-                transition: showHoldIndicator ? 'transform 880ms linear' : 'none',
+                transition: showHoldIndicator ? 'transform 410ms linear' : 'none',
               }}
             />
 
@@ -1191,12 +1191,12 @@ export function MobileBrowserFrame({
               </div>
             </form>
 
-            {/* Tap Tabs Counter (Hold anywhere on dock 1s also opens tabs) */}
+            {/* Tap Tabs Counter (Hold anywhere on dock 0.5s also opens tabs) */}
             <button
               type="button"
               onClick={() => setSheet((prev) => (prev === 'tabs' ? 'none' : 'tabs'))}
               aria-label={`Open tabs switcher, ${tabs.length} open`}
-              title="Tap for tabs · Hold anywhere on bar 1s"
+              title="Tap for tabs · Hold anywhere on bar 0.5s"
               className={`flex h-10 w-9 shrink-0 items-center justify-center rounded-full transition-transform hover:bg-slate-100 dark:hover:bg-slate-800 ${
                 isHoldingTabs && showHoldIndicator ? 'scale-95' : 'scale-100'
               }`}
@@ -1227,7 +1227,7 @@ export function MobileBrowserFrame({
       </div>
 
       <p className="mt-3 text-center text-[11.5px] text-slate-500 dark:text-slate-400">
-        बॉटम बार में कहीं भी 1 सेकंड होल्ड करें → टैब्स खुलेंगे · कार्ड को ऊपर स्वाइप करके टैब बंद करें
+        बॉटम बार में कहीं भी 0.5 सेकंड होल्ड करें → टैब्स खुलेंगे · कार्ड को ऊपर स्वाइप करके टैब बंद करें
       </p>
     </div>
   );

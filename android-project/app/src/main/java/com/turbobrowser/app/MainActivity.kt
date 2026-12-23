@@ -1603,7 +1603,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val REQUEST_NOTIFICATIONS = 2001
-        private const val HOLD_OPEN_TABS_MS = 1000L
-        private const val HOLD_VISUAL_DELAY_MS = 120L
+        private const val HOLD_OPEN_TABS_MS = 500L
+        private const val HOLD_VISUAL_DELAY_MS = 90L
     }
 }
