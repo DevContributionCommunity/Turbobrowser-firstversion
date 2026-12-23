@@ -1129,6 +1129,83 @@ class MainActivity : AppCompatActivity() {
         quickSitesContainer.removeAllViews()
         val groups = store.getAccountGroups()
         val sites = store.getQuickSites()
+
+        if (groups.isEmpty()) {
+            val emptyCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(22), dp(28), dp(22), dp(26))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(18).toFloat()
+                    setColor(Color.parseColor("#E60E1523"))
+                    setStroke(dp(1), Color.parseColor("#33FFFFFF"), dp(5).toFloat(), dp(4).toFloat())
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(12); bottomMargin = dp(14) }
+            }
+
+            emptyCard.addView(TextView(this).apply {
+                text = "Clean Home — No tabs yet"
+                textSize = 15f
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            })
+
+            emptyCard.addView(TextView(this).apply {
+                text = "Create your own account tabs and add only the apps you want."
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor("#94A3B8"))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(6) }
+            })
+
+            emptyCard.addView(Button(this).apply {
+                text = "+ Create Account Tab"
+                isAllCaps = false
+                textSize = 13f
+                setTextColor(Color.WHITE)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(14).toFloat()
+                    setColor(ContextCompat.getColor(this@MainActivity, R.color.tb_accent))
+                }
+                setPadding(dp(20), dp(10), dp(20), dp(10))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(16) }
+                setOnClickListener { showAddOrEditGroupDialog(null) }
+            })
+
+            emptyCard.addView(TextView(this).apply {
+                text = "Restore Default Tabs"
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor("#60A5FA"))
+                setPadding(dp(12), dp(10), dp(12), dp(4))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(4) }
+                setOnClickListener {
+                    store.restoreDefaultSpacesAndApps()
+                    renderQuickSites()
+                    Toast.makeText(this@MainActivity, "Default tabs restored", Toast.LENGTH_SHORT).show()
+                }
+            })
+
+            quickSitesContainer.addView(emptyCard)
+            renderRecentEntries()
+            return
+        }
+
         val otherGroupId = groups.find { it.isOther || it.id == "grp-other" }?.id ?: groups.lastOrNull()?.id ?: "grp-other"
 
         for (group in groups) {
@@ -1366,13 +1443,27 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun cellLongPressOptions(site: QuickSite) {
-        val options = arrayOf("Edit App", "Remove Shortcut", "Cancel")
+        val options = arrayOf("Move Left / Earlier (↑)", "Move Right / Later (↓)", "Edit App", "Remove Shortcut", "Cancel")
         AlertDialog.Builder(this)
             .setTitle(site.name)
             .setItems(options) { _, which ->
                 when (which) {
-                    0 -> showEditSiteDialog(site)
+                    0 -> {
+                        if (store.moveSiteInGroup(site.groupId, site.id, -1)) {
+                            renderQuickSites()
+                        } else {
+                            Toast.makeText(this, "Already first in row", Toast.LENGTH_SHORT).show()
+                        }
+                    }
                     1 -> {
+                        if (store.moveSiteInGroup(site.groupId, site.id, 1)) {
+                            renderQuickSites()
+                        } else {
+                            Toast.makeText(this, "Already last in row", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    2 -> showEditSiteDialog(site)
+                    3 -> {
                         val updated = store.getQuickSites().filterNot { it.id == site.id }
                         store.saveQuickSites(updated)
                         renderQuickSites()
@@ -1488,64 +1579,149 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showManageHomeDialog() {
-        val options = arrayOf(
-            "Add Account Tab (New Gmail Space)",
-            "Manage / Edit / Delete Account Tabs",
-            "Add New App Shortcut",
-            "Manage / Edit / Delete Apps",
-            "Close"
+        val groups = store.getAccountGroups()
+        val sites = store.getQuickSites()
+        val itemLabels = mutableListOf<String>()
+        groups.forEach { grp ->
+            val count = sites.count { it.groupId == grp.id }
+            val tag = if (grp.isOther) "General" else "Own login"
+            itemLabels.add("${grp.name}  ($count apps · $tag)")
+        }
+        val newTabIdx = itemLabels.size
+        itemLabels.add("+ Create New Account Tab")
+        val clearIdx = itemLabels.size
+        itemLabels.add("Clear All Defaults (Clean Home)")
+        val restoreIdx = itemLabels.size
+        itemLabels.add("Restore Default Tabs")
+
+        AlertDialog.Builder(this)
+            .setTitle("Select Tab to Manage")
+            .setItems(itemLabels.toTypedArray()) { _, which ->
+                when {
+                    which < groups.size -> showSelectedGroupManagerDialog(groups[which])
+                    which == newTabIdx -> showAddOrEditGroupDialog(null)
+                    which == clearIdx -> {
+                        AlertDialog.Builder(this)
+                            .setTitle("Clear All Tabs & Apps?")
+                            .setMessage("This removes all default tabs and shortcuts so you can start with a completely clean Home screen.")
+                            .setPositiveButton("Clear All") { _, _ ->
+                                store.clearAllSpacesAndApps()
+                                renderQuickSites()
+                                Toast.makeText(this, "Home cleared — add your own tabs anytime", Toast.LENGTH_SHORT).show()
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                    }
+                    which == restoreIdx -> {
+                        store.restoreDefaultSpacesAndApps()
+                        renderQuickSites()
+                        Toast.makeText(this, "Default tabs restored", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showSelectedGroupManagerDialog(group: AccountGroup) {
+        val freshGroup = store.getAccountGroups().find { it.id == group.id } ?: group
+        val count = store.getQuickSites().count { it.groupId == freshGroup.id }
+        val actions = arrayOf(
+            "Manage & Reorder Apps ($count)",
+            "Add App to ${freshGroup.name}",
+            "Edit Tab Name / Color",
+            "Delete Tab & Its Apps",
+            "Back"
         )
         AlertDialog.Builder(this)
-            .setTitle("Manage Spaces & Apps")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> showAddOrEditGroupDialog(null)
-                    1 -> showManageGroupsListDialog()
-                    2 -> showAddSiteDialog(null)
-                    3 -> showManageAppsListDialog()
+            .setTitle(freshGroup.name)
+            .setItems(actions) { _, act ->
+                when (act) {
+                    0 -> showReorderGroupAppsDialog(freshGroup)
+                    1 -> showAddSiteDialog(preselectedGroupId = freshGroup.id)
+                    2 -> showAddOrEditGroupDialog(freshGroup)
+                    3 -> {
+                        AlertDialog.Builder(this)
+                            .setTitle("Delete ${freshGroup.name}?")
+                            .setMessage("This removes the tab and its $count apps.")
+                            .setPositiveButton("Delete") { _, _ ->
+                                val nextGroups = store.getAccountGroups().filterNot { it.id == freshGroup.id }
+                                val nextSites = store.getQuickSites().filterNot { it.groupId == freshGroup.id }
+                                store.saveAccountGroups(nextGroups)
+                                store.saveQuickSites(nextSites)
+                                renderQuickSites()
+                                Toast.makeText(this, "Deleted ${freshGroup.name}", Toast.LENGTH_SHORT).show()
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                    }
+                    4 -> showManageHomeDialog()
                 }
             }
             .show()
     }
 
-    private fun showManageGroupsListDialog() {
-        val groups = store.getAccountGroups()
-        val sites = store.getQuickSites()
-        val labels = groups.map { grp ->
-            val count = sites.count { it.groupId == grp.id }
-            val tag = if (grp.isOther) "General" else "Own login"
-            "${grp.name}  ($count apps · $tag)"
+    private fun showReorderGroupAppsDialog(group: AccountGroup) {
+        val groupSites = store.getQuickSites().filter { it.groupId == group.id }
+        if (groupSites.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("${group.name} Apps")
+                .setMessage("No apps inside ${group.name} yet.")
+                .setPositiveButton("+ Add App") { _, _ -> showAddSiteDialog(preselectedGroupId = group.id) }
+                .setNegativeButton("Back") { _, _ -> showSelectedGroupManagerDialog(group) }
+                .show()
+            return
+        }
+
+        val labels = groupSites.mapIndexed { idx, s ->
+            "${idx + 1}. ${s.name}  (${FaviconLoader.hostOf(s.url)})"
         }.toTypedArray()
 
         AlertDialog.Builder(this)
-            .setTitle("Account Tabs")
+            .setTitle("${group.name} — Reorder Apps")
             .setItems(labels) { _, index ->
-                val selected = groups[index]
-                val actions = if (selected.isOther || selected.id == "grp-other") {
-                    arrayOf("Edit Name / Color", "Add App Here", "Cancel")
-                } else {
-                    arrayOf("Edit Name / Color", "Add App Here", "Delete Tab & Its Apps", "Cancel")
-                }
+                val site = groupSites[index]
+                val actions = arrayOf(
+                    "Move Left / Earlier (↑)",
+                    "Move Right / Later (↓)",
+                    "Edit App",
+                    "Remove App",
+                    "Back"
+                )
                 AlertDialog.Builder(this)
-                    .setTitle(selected.name)
+                    .setTitle("${index + 1}. ${site.name}")
                     .setItems(actions) { _, act ->
                         when (act) {
-                            0 -> showAddOrEditGroupDialog(selected)
-                            1 -> showAddSiteDialog(preselectedGroupId = selected.id)
-                            2 -> if (!selected.isOther && selected.id != "grp-other") {
-                                val nextGroups = store.getAccountGroups().filterNot { it.id == selected.id }
-                                val nextSites = store.getQuickSites().filterNot { it.groupId == selected.id }
-                                store.saveAccountGroups(nextGroups)
-                                store.saveQuickSites(nextSites)
-                                renderQuickSites()
-                                Toast.makeText(this, "Deleted ${selected.name}", Toast.LENGTH_SHORT).show()
+                            0 -> {
+                                if (store.moveSiteInGroup(group.id, site.id, -1)) {
+                                    renderQuickSites()
+                                } else {
+                                    Toast.makeText(this, "Already first", Toast.LENGTH_SHORT).show()
+                                }
+                                showReorderGroupAppsDialog(group)
                             }
+                            1 -> {
+                                if (store.moveSiteInGroup(group.id, site.id, 1)) {
+                                    renderQuickSites()
+                                } else {
+                                    Toast.makeText(this, "Already last", Toast.LENGTH_SHORT).show()
+                                }
+                                showReorderGroupAppsDialog(group)
+                            }
+                            2 -> showEditSiteDialog(site)
+                            3 -> {
+                                val updated = store.getQuickSites().filterNot { it.id == site.id }
+                                store.saveQuickSites(updated)
+                                renderQuickSites()
+                                showReorderGroupAppsDialog(group)
+                            }
+                            4 -> showReorderGroupAppsDialog(group)
                         }
                     }
                     .show()
             }
-            .setPositiveButton("+ New Tab") { _, _ -> showAddOrEditGroupDialog(null) }
-            .setNegativeButton("Back") { _, _ -> showManageHomeDialog() }
+            .setPositiveButton("+ Add App") { _, _ -> showAddSiteDialog(preselectedGroupId = group.id) }
+            .setNegativeButton("Back") { _, _ -> showSelectedGroupManagerDialog(group) }
             .show()
     }
 
@@ -1613,30 +1789,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showManageAppsListDialog() {
-        val sites = store.getQuickSites()
-        val groups = store.getAccountGroups()
-        if (sites.isEmpty()) {
-            AlertDialog.Builder(this)
-                .setTitle("Manage Apps")
-                .setMessage("No apps added yet.")
-                .setPositiveButton("+ Add App") { _, _ -> showAddSiteDialog(null) }
-                .setNegativeButton("Close", null)
-                .show()
-            return
-        }
-        val labels = sites.map { s ->
-            val gName = groups.find { it.id == s.groupId }?.name ?: "Other"
-            "${s.name}  ($gName · ${FaviconLoader.hostOf(s.url)})"
-        }.toTypedArray()
-
-        AlertDialog.Builder(this)
-            .setTitle("Manage Apps")
-            .setItems(labels) { _, index ->
-                cellLongPressOptions(sites[index])
-            }
-            .setPositiveButton("+ Add App") { _, _ -> showAddSiteDialog(null) }
-            .setNegativeButton("Back") { _, _ -> showManageHomeDialog() }
-            .show()
+        showManageHomeDialog()
     }
 
     private fun showEditSiteDialog(site: QuickSite) {
@@ -1702,6 +1855,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun showAddSiteDialog(preselectedGroupId: String? = null) {
         val groups = store.getAccountGroups()
+        if (groups.isEmpty()) {
+            Toast.makeText(this, "Create an account tab first", Toast.LENGTH_SHORT).show()
+            showAddOrEditGroupDialog(null)
+            return
+        }
         val groupNames = groups.map { grp ->
             if (grp.isOther) "${grp.name} (General)" else "${grp.name} (Own login)"
         }.toTypedArray()

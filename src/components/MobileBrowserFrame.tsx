@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   Bookmark,
   Check,
   ChevronRight,
@@ -16,6 +18,7 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  RotateCcw,
   RotateCw,
   Search,
   Settings,
@@ -86,6 +89,9 @@ interface MobileBrowserFrameProps {
   onAddGroup: (name: string, color: string, emailHint?: string) => void;
   onUpdateGroup: (id: string, patch: Partial<Pick<AccountGroup, 'name' | 'color' | 'emailHint'>>) => void;
   onDeleteGroup: (id: string) => void;
+  onMoveSiteInGroup: (groupId: string, siteId: string, direction: 'left' | 'right') => void;
+  onClearAllDefaults: () => void;
+  onRestoreDefaults: () => void;
   appLockEnabled: boolean;
   onSaveAppLockPattern: (pattern: number[]) => Promise<void>;
   onVerifyAppLockPattern: (pattern: number[]) => Promise<boolean>;
@@ -159,6 +165,9 @@ export function MobileBrowserFrame({
   onAddGroup,
   onUpdateGroup,
   onDeleteGroup,
+  onMoveSiteInGroup,
+  onClearAllDefaults,
+  onRestoreDefaults,
   appLockEnabled,
   onSaveAppLockPattern,
   onVerifyAppLockPattern,
@@ -183,7 +192,11 @@ export function MobileBrowserFrame({
   const [newSiteGroupId, setNewSiteGroupId] = useState<string>('');
   const [newSiteSeparate, setNewSiteSeparate] = useState(false);
   const [newSiteAccountLabel, setNewSiteAccountLabel] = useState('');
-  const [manageTab, setManageTab] = useState<'groups' | 'apps'>('groups');
+  const [selectedManageGroupId, setSelectedManageGroupId] = useState<string>(
+    () => accountGroups[0]?.id || ''
+  );
+  const [showNewGroupForm, setShowNewGroupForm] = useState(false);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupColor, setNewGroupColor] = useState(GROUP_COLOR_SWATCHES[0].value);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
@@ -418,9 +431,20 @@ export function MobileBrowserFrame({
     if (!newGroupName.trim()) return;
     onAddGroup(newGroupName.trim(), newGroupColor);
     setNewGroupName('');
+    setShowNewGroupForm(false);
     const nextIdx = (GROUP_COLOR_SWATCHES.findIndex((s) => s.value === newGroupColor) + 1) % GROUP_COLOR_SWATCHES.length;
     setNewGroupColor(GROUP_COLOR_SWATCHES[nextIdx].value);
   };
+
+  useEffect(() => {
+    if (accountGroups.length === 0) {
+      setSelectedManageGroupId('');
+      return;
+    }
+    if (!accountGroups.some((g) => g.id === selectedManageGroupId)) {
+      setSelectedManageGroupId(accountGroups[0].id);
+    }
+  }, [accountGroups, selectedManageGroupId]);
 
   const handlePatternComplete = async (pattern: number[]): Promise<'ok' | 'next' | 'error'> => {
     if (!lockOverlayMode) return 'ok';
@@ -538,7 +562,9 @@ export function MobileBrowserFrame({
                 <button
                   type="button"
                   onClick={() => {
-                    setManageTab('groups');
+                    setSelectedManageGroupId(accountGroups[0]?.id || '');
+                    setShowNewGroupForm(accountGroups.length === 0);
+                    setConfirmClearAll(false);
                     setEditingGroupId(null);
                     setEditingSiteId(null);
                     setSheet('manageHome');
@@ -580,7 +606,41 @@ export function MobileBrowserFrame({
 
                 {/* Folder-Tab Neon Grouped Account Rows (No per-row edit icon, single horizontal scroll row + always 1 empty + Add icon) */}
                 <div className="space-y-3.5 pt-1">
-                  {accountGroups.map((group) => {
+                  {accountGroups.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300/70 bg-white/70 px-5 py-9 text-center dark:border-white/15 dark:bg-[#0E1523]/80">
+                      <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-cyan-500/15 text-cyan-400">
+                        <Plus className="h-5 w-5" />
+                      </div>
+                      <h3 className="mt-3 font-display text-sm font-bold text-slate-900 dark:text-white">
+                        Clean Home — No tabs yet
+                      </h3>
+                      <p className="mt-1 max-w-[230px] text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                        Create your own account tabs and add only the apps you use.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedManageGroupId('');
+                          setShowNewGroupForm(true);
+                          setConfirmClearAll(false);
+                          setSheet('manageHome');
+                        }}
+                        style={accentBgStyle}
+                        className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-xl px-4 text-xs font-semibold text-white shadow-sm"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>Create Account Tab</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onRestoreDefaults}
+                        className="mt-2.5 inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>Restore default tabs</span>
+                      </button>
+                    </div>
+                  ) : accountGroups.map((group) => {
                     const otherGroup = accountGroups.find((g) => g.isOther || g.id === 'grp-other');
                     const groupSites = quickSites.filter((s) => {
                       if (s.groupId === group.id) return true;
@@ -1425,64 +1485,112 @@ export function MobileBrowserFrame({
                 </form>
               )}
 
-              {sheet === 'manageHome' && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                        Manage Spaces &amp; Apps
-                      </h3>
-                      <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                        Add, edit or delete account tabs &amp; apps
-                      </p>
+              {sheet === 'manageHome' && (() => {
+                const selectedGroup =
+                  accountGroups.find((g) => g.id === selectedManageGroupId) || accountGroups[0] || null;
+                const selectedGroupSites = selectedGroup
+                  ? quickSites.filter((s) => s.groupId === selectedGroup.id)
+                  : [];
+                const isEditingSelected = selectedGroup && editingGroupId === selectedGroup.id;
+
+                return (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                          Manage Spaces &amp; Apps
+                        </h3>
+                        <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                          Select a tab first to edit or reorder its apps
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmClearAll(false);
+                          setSheet('none');
+                        }}
+                        className="rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        Done
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setSheet('none')}
-                      className="rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-                    >
-                      Done
-                    </button>
-                  </div>
 
-                  {/* Segmented Tab Switch */}
-                  <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-[#0B0F17]">
-                    <button
-                      type="button"
-                      onClick={() => setManageTab('groups')}
-                      className={`h-8 rounded-lg text-xs font-semibold transition-colors ${
-                        manageTab === 'groups'
-                          ? 'bg-white text-slate-900 shadow-sm dark:bg-[#1B2434] dark:text-white'
-                          : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      Account Tabs ({accountGroups.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setManageTab('apps')}
-                      className={`h-8 rounded-lg text-xs font-semibold transition-colors ${
-                        manageTab === 'apps'
-                          ? 'bg-white text-slate-900 shadow-sm dark:bg-[#1B2434] dark:text-white'
-                          : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      Apps ({quickSites.length})
-                    </button>
-                  </div>
+                    {/* Step 1: Select Which Account Tab (or Other) to Manage */}
+                    <div className="space-y-1.5">
+                      <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+                        1. Choose Tab
+                      </div>
+                      <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5">
+                        {accountGroups.map((grp) => {
+                          const active = selectedGroup?.id === grp.id && !showNewGroupForm;
+                          return (
+                            <button
+                              key={grp.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedManageGroupId(grp.id);
+                                setShowNewGroupForm(false);
+                                setEditingGroupId(null);
+                                setEditingSiteId(null);
+                              }}
+                              style={
+                                active
+                                  ? {
+                                      borderColor: `${grp.color}CC`,
+                                      backgroundColor: `${grp.color}22`,
+                                    }
+                                  : undefined
+                              }
+                              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[11.5px] font-semibold transition-colors ${
+                                active
+                                  ? 'text-slate-900 dark:text-white'
+                                  : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#0B0F17] dark:text-slate-300 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              <span
+                                aria-hidden="true"
+                                className="h-2 w-2 rounded-full"
+                                style={{ backgroundColor: grp.color }}
+                              />
+                              <span className="max-w-[110px] truncate">{grp.name}</span>
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowNewGroupForm((prev) => !prev);
+                            setEditingGroupId(null);
+                            setEditingSiteId(null);
+                          }}
+                          className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-dashed px-3 text-[11.5px] font-semibold transition-colors ${
+                            showNewGroupForm
+                              ? 'border-cyan-500 bg-cyan-500/15 text-cyan-600 dark:text-cyan-300'
+                              : 'border-slate-300 text-slate-500 hover:text-slate-900 dark:border-slate-600 dark:text-slate-300 dark:hover:text-white'
+                          }`}
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>New</span>
+                        </button>
+                      </div>
+                    </div>
 
-                  {manageTab === 'groups' && (
-                    <div className="space-y-3">
+                    {/* New Account Tab Inline Form */}
+                    {(showNewGroupForm || accountGroups.length === 0) && (
                       <form
                         onSubmit={handleAddGroupSubmit}
-                        className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#0B0F17]"
+                        className="space-y-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#0B0F17]"
                       >
+                        <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                          Create Account / Gmail Tab
+                        </div>
                         <div className="flex gap-2">
                           <input
                             type="text"
                             value={newGroupName}
                             onChange={(e) => setNewGroupName(e.target.value)}
-                            placeholder="New account / Gmail name"
+                            placeholder="e.g. Work Gmail, Personal, Other"
                             className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-[#131A26] dark:text-white"
                           />
                           <button
@@ -1490,7 +1598,7 @@ export function MobileBrowserFrame({
                             style={accentBgStyle}
                             className="h-9 shrink-0 rounded-lg px-3 text-xs font-semibold text-white"
                           >
-                            + Add
+                            Add Tab
                           </button>
                         </div>
                         <div className="flex items-center gap-1.5">
@@ -1510,224 +1618,316 @@ export function MobileBrowserFrame({
                           ))}
                         </div>
                       </form>
+                    )}
 
-                      <div className="space-y-2">
-                        {accountGroups.map((grp) => {
-                          const isEditing = editingGroupId === grp.id;
-                          const count = quickSites.filter((s) => s.groupId === grp.id).length;
-                          return (
-                            <div
-                              key={grp.id}
-                              className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-[#1B2434]"
-                            >
-                              {isEditing ? (
-                                <div className="space-y-2">
-                                  <input
-                                    type="text"
-                                    value={editGroupName}
-                                    onChange={(e) => setEditGroupName(e.target.value)}
-                                    className="h-8.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 outline-none dark:border-slate-600 dark:bg-[#0B0F17] dark:text-white"
-                                  />
-                                  <div className="flex items-center justify-between gap-2">
-                                    <div className="flex items-center gap-1.5">
-                                      {GROUP_COLOR_SWATCHES.map((sw) => (
-                                        <button
-                                          key={sw.value}
-                                          type="button"
-                                          onClick={() => setEditGroupColor(sw.value)}
-                                          style={{ backgroundColor: sw.value }}
-                                          className={`h-5 w-5 rounded-full ${
-                                            editGroupColor === sw.value ? 'ring-2 ring-white' : ''
-                                          }`}
-                                        />
-                                      ))}
-                                    </div>
+                    {/* Step 2: Manage & Reorder ONLY Selected Tab */}
+                    {selectedGroup && !showNewGroupForm && (
+                      <div className="space-y-2.5">
+                        <div
+                          style={{ borderColor: `${selectedGroup.color}80` }}
+                          className="rounded-2xl border bg-slate-50 p-2.5 dark:bg-[#111827]"
+                        >
+                          {isEditingSelected ? (
+                            <div className="space-y-2">
+                              <input
+                                type="text"
+                                value={editGroupName}
+                                onChange={(e) => setEditGroupName(e.target.value)}
+                                className="h-8.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 outline-none dark:border-slate-600 dark:bg-[#0B0F17] dark:text-white"
+                              />
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5">
+                                  {GROUP_COLOR_SWATCHES.map((sw) => (
                                     <button
+                                      key={sw.value}
                                       type="button"
-                                      onClick={() => {
-                                        if (editGroupName.trim()) {
-                                          onUpdateGroup(grp.id, {
-                                            name: editGroupName.trim(),
-                                            color: editGroupColor,
-                                          });
-                                        }
-                                        setEditingGroupId(null);
-                                      }}
-                                      className="inline-flex h-7 items-center gap-1 rounded-lg bg-emerald-500 px-2.5 text-[11px] font-semibold text-white"
-                                    >
-                                      <Check className="h-3 w-3" />
-                                      <span>Save</span>
-                                    </button>
-                                  </div>
-                                </div>
-                              ) : (
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="flex min-w-0 items-center gap-2.5">
-                                    <span
-                                      aria-hidden="true"
-                                      className="h-3 w-3 shrink-0 rounded-full"
-                                      style={{ backgroundColor: grp.color }}
+                                      onClick={() => setEditGroupColor(sw.value)}
+                                      style={{ backgroundColor: sw.value }}
+                                      className={`h-5 w-5 rounded-full ${
+                                        editGroupColor === sw.value ? 'ring-2 ring-white' : ''
+                                      }`}
                                     />
-                                    <div className="min-w-0">
-                                      <div className="truncate text-xs font-semibold text-slate-900 dark:text-white">
-                                        {grp.name}
-                                      </div>
-                                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                                        {count} app{count === 1 ? '' : 's'} ·{' '}
-                                        {grp.isOther ? 'Default' : 'Separate login'}
-                                      </div>
-                                    </div>
-                                  </div>
-                                  <div className="flex shrink-0 items-center gap-1">
-                                    <button
-                                      type="button"
-                                      aria-label={`Edit ${grp.name}`}
-                                      onClick={() => {
-                                        setEditingGroupId(grp.id);
-                                        setEditGroupName(grp.name);
-                                        setEditGroupColor(grp.color);
-                                      }}
-                                      className="flex h-7.5 w-7.5 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-700"
-                                    >
-                                      <Pencil className="h-3.5 w-3.5" />
-                                    </button>
-                                    {!grp.isOther && grp.id !== 'grp-other' && (
-                                      <button
-                                        type="button"
-                                        aria-label={`Delete ${grp.name}`}
-                                        onClick={() => onDeleteGroup(grp.id)}
-                                        className="flex h-7.5 w-7.5 items-center justify-center rounded-lg text-slate-400 hover:bg-red-500/15 hover:text-red-500"
-                                      >
-                                        <Trash2 className="h-3.5 w-3.5" />
-                                      </button>
-                                    )}
-                                  </div>
+                                  ))}
                                 </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  {manageTab === 'apps' && (
-                    <div className="space-y-2.5">
-                      <button
-                        type="button"
-                        onClick={() => openAddSiteForGroup(accountGroups[0]?.id || 'grp-other')}
-                        style={accentBgStyle}
-                        className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl text-xs font-semibold text-white"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        <span>Add New App</span>
-                      </button>
-
-                      <div className="space-y-1.5">
-                        {quickSites.map((site) => {
-                          const isEditing = editingSiteId === site.id;
-                          const grp = accountGroups.find((g) => g.id === site.groupId);
-                          return (
-                            <div
-                              key={site.id}
-                              className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-[#1B2434]"
-                            >
-                              {isEditing ? (
-                                <div className="space-y-2">
-                                  <input
-                                    type="text"
-                                    value={editSiteName}
-                                    onChange={(e) => setEditSiteName(e.target.value)}
-                                    placeholder="App name"
-                                    className="h-8.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 outline-none dark:border-slate-600 dark:bg-[#0B0F17] dark:text-white"
-                                  />
-                                  <input
-                                    type="text"
-                                    value={editSiteUrl}
-                                    onChange={(e) => setEditSiteUrl(e.target.value)}
-                                    placeholder="URL"
-                                    className="h-8.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 font-mono text-[11px] text-slate-900 outline-none dark:border-slate-600 dark:bg-[#0B0F17] dark:text-white"
-                                  />
-                                  <div className="flex items-center gap-2">
-                                    <select
-                                      value={editSiteGroupId}
-                                      onChange={(e) => setEditSiteGroupId(e.target.value)}
-                                      className="h-8 flex-1 rounded-lg border border-slate-300 bg-white px-2 text-[11px] text-slate-900 outline-none dark:border-slate-600 dark:bg-[#0B0F17] dark:text-white"
-                                    >
-                                      {accountGroups.map((g) => (
-                                        <option key={g.id} value={g.id}>
-                                          {g.name}
-                                        </option>
-                                      ))}
-                                    </select>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        onUpdateSite(site.id, {
-                                          name: editSiteName,
-                                          url: editSiteUrl,
-                                          groupId: editSiteGroupId,
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingGroupId(null)}
+                                    className="h-7 rounded-lg px-2 text-[11px] font-medium text-slate-500 dark:text-slate-400"
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (editGroupName.trim()) {
+                                        onUpdateGroup(selectedGroup.id, {
+                                          name: editGroupName.trim(),
+                                          color: editGroupColor,
                                         });
-                                        setEditingSiteId(null);
-                                      }}
-                                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-500 px-2.5 text-[11px] font-semibold text-white"
-                                    >
-                                      <Check className="h-3 w-3" />
-                                      <span>Save</span>
-                                    </button>
+                                      }
+                                      setEditingGroupId(null);
+                                    }}
+                                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-emerald-500 px-2.5 text-[11px] font-semibold text-white"
+                                  >
+                                    <Check className="h-3 w-3" />
+                                    <span>Save</span>
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <span
+                                  aria-hidden="true"
+                                  className="h-3 w-3 shrink-0 rounded-full"
+                                  style={{ backgroundColor: selectedGroup.color }}
+                                />
+                                <div className="min-w-0">
+                                  <div className="truncate text-xs font-bold text-slate-900 dark:text-white">
+                                    {selectedGroup.name}
+                                  </div>
+                                  <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                    {selectedGroupSites.length} app
+                                    {selectedGroupSites.length === 1 ? '' : 's'} ·{' '}
+                                    {selectedGroup.isOther ? 'General' : 'Separate login'}
                                   </div>
                                 </div>
-                              ) : (
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="flex min-w-0 items-center gap-2.5">
-                                    <SiteIcon
-                                      name={site.name}
-                                      url={site.url}
-                                      fallbackColor={site.accent}
-                                      className="h-8 w-8 shrink-0 rounded-lg [&>svg]:h-4 [&>svg]:w-4 [&>span]:text-xs"
-                                    />
-                                    <div className="min-w-0">
-                                      <div className="truncate text-xs font-semibold text-slate-900 dark:text-white">
-                                        {site.name}
-                                      </div>
-                                      <div className="truncate text-[10px] text-slate-500 dark:text-slate-400">
-                                        {grp?.name || 'Other'} · {getDisplayHost(site.url)}
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1">
+                                <button
+                                  type="button"
+                                  aria-label={`Edit ${selectedGroup.name}`}
+                                  onClick={() => {
+                                    setEditingGroupId(selectedGroup.id);
+                                    setEditGroupName(selectedGroup.name);
+                                    setEditGroupColor(selectedGroup.color);
+                                  }}
+                                  className="flex h-7.5 w-7.5 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-700"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`Delete ${selectedGroup.name}`}
+                                  onClick={() => onDeleteGroup(selectedGroup.id)}
+                                  className="flex h-7.5 w-7.5 items-center justify-center rounded-lg text-slate-400 hover:bg-red-500/15 hover:text-red-500"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between px-0.5">
+                          <span className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+                            2. Apps Order (Left ↔ Right)
+                          </span>
+                          <span className="text-[10px] text-slate-400">Use ↑ / ↓ to move</span>
+                        </div>
+
+                        {selectedGroupSites.length === 0 ? (
+                          <div className="rounded-xl border border-dashed border-slate-300/70 px-3 py-5 text-center text-[11px] text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                            No apps inside {selectedGroup.name} yet.
+                          </div>
+                        ) : (
+                          <div className="space-y-1.5">
+                            {selectedGroupSites.map((site, idx) => {
+                              const isEditing = editingSiteId === site.id;
+                              const isFirst = idx === 0;
+                              const isLast = idx === selectedGroupSites.length - 1;
+                              return (
+                                <div
+                                  key={site.id}
+                                  className="rounded-xl border border-slate-200 bg-slate-50 p-2 dark:border-slate-800 dark:bg-[#1B2434]"
+                                >
+                                  {isEditing ? (
+                                    <div className="space-y-2">
+                                      <input
+                                        type="text"
+                                        value={editSiteName}
+                                        onChange={(e) => setEditSiteName(e.target.value)}
+                                        placeholder="App name"
+                                        className="h-8.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 outline-none dark:border-slate-600 dark:bg-[#0B0F17] dark:text-white"
+                                      />
+                                      <input
+                                        type="text"
+                                        value={editSiteUrl}
+                                        onChange={(e) => setEditSiteUrl(e.target.value)}
+                                        placeholder="URL"
+                                        className="h-8.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 font-mono text-[11px] text-slate-900 outline-none dark:border-slate-600 dark:bg-[#0B0F17] dark:text-white"
+                                      />
+                                      <div className="flex items-center gap-2">
+                                        <select
+                                          value={editSiteGroupId}
+                                          onChange={(e) => setEditSiteGroupId(e.target.value)}
+                                          className="h-8 flex-1 rounded-lg border border-slate-300 bg-white px-2 text-[11px] text-slate-900 outline-none dark:border-slate-600 dark:bg-[#0B0F17] dark:text-white"
+                                        >
+                                          {accountGroups.map((g) => (
+                                            <option key={g.id} value={g.id}>
+                                              {g.name}
+                                            </option>
+                                          ))}
+                                        </select>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            onUpdateSite(site.id, {
+                                              name: editSiteName,
+                                              url: editSiteUrl,
+                                              groupId: editSiteGroupId,
+                                            });
+                                            setEditingSiteId(null);
+                                          }}
+                                          className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-500 px-2.5 text-[11px] font-semibold text-white"
+                                        >
+                                          <Check className="h-3 w-3" />
+                                          <span>Save</span>
+                                        </button>
                                       </div>
                                     </div>
-                                  </div>
-                                  <div className="flex shrink-0 items-center gap-1">
-                                    <button
-                                      type="button"
-                                      aria-label={`Edit ${site.name}`}
-                                      onClick={() => {
-                                        setEditingSiteId(site.id);
-                                        setEditSiteName(site.name);
-                                        setEditSiteUrl(site.url);
-                                        setEditSiteGroupId(site.groupId || accountGroups[0]?.id || 'grp-other');
-                                      }}
-                                      className="flex h-7.5 w-7.5 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-700"
-                                    >
-                                      <Pencil className="h-3.5 w-3.5" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      aria-label={`Delete ${site.name}`}
-                                      onClick={() => onRemoveSite(site.id)}
-                                      className="flex h-7.5 w-7.5 items-center justify-center rounded-lg text-slate-400 hover:bg-red-500/15 hover:text-red-500"
-                                    >
-                                      <Trash2 className="h-3.5 w-3.5" />
-                                    </button>
-                                  </div>
+                                  ) : (
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div className="flex min-w-0 items-center gap-2">
+                                        <span className="w-4 shrink-0 text-center text-[10px] font-semibold text-slate-400">
+                                          {idx + 1}
+                                        </span>
+                                        <SiteIcon
+                                          name={site.name}
+                                          url={site.url}
+                                          fallbackColor={site.accent}
+                                          className="h-7.5 w-7.5 shrink-0 rounded-lg [&>svg]:h-4 [&>svg]:w-4 [&>span]:text-xs"
+                                        />
+                                        <div className="min-w-0">
+                                          <div className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                                            {site.name}
+                                          </div>
+                                          <div className="truncate text-[10px] text-slate-500 dark:text-slate-400">
+                                            {getDisplayHost(site.url)}
+                                          </div>
+                                        </div>
+                                      </div>
+                                      <div className="flex shrink-0 items-center gap-0.5">
+                                        <button
+                                          type="button"
+                                          disabled={isFirst}
+                                          aria-label={`Move ${site.name} earlier`}
+                                          title="Move earlier (left)"
+                                          onClick={() => onMoveSiteInGroup(selectedGroup.id, site.id, 'left')}
+                                          className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-200 disabled:opacity-30 dark:text-slate-300 dark:hover:bg-slate-700"
+                                        >
+                                          <ArrowUp className="h-3.5 w-3.5" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={isLast}
+                                          aria-label={`Move ${site.name} later`}
+                                          title="Move later (right)"
+                                          onClick={() => onMoveSiteInGroup(selectedGroup.id, site.id, 'right')}
+                                          className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-200 disabled:opacity-30 dark:text-slate-300 dark:hover:bg-slate-700"
+                                        >
+                                          <ArrowDown className="h-3.5 w-3.5" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          aria-label={`Edit ${site.name}`}
+                                          onClick={() => {
+                                            setEditingSiteId(site.id);
+                                            setEditSiteName(site.name);
+                                            setEditSiteUrl(site.url);
+                                            setEditSiteGroupId(site.groupId || selectedGroup.id);
+                                          }}
+                                          className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-700"
+                                        >
+                                          <Pencil className="h-3 w-3" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          aria-label={`Delete ${site.name}`}
+                                          onClick={() => onRemoveSite(site.id)}
+                                          className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-red-500/15 hover:text-red-500"
+                                        >
+                                          <Trash2 className="h-3 w-3" />
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
                                 </div>
-                              )}
-                            </div>
-                          );
-                        })}
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => openAddSiteForGroup(selectedGroup.id)}
+                          style={accentBgStyle}
+                          className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl text-xs font-semibold text-white"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>Add App to {selectedGroup.name}</span>
+                        </button>
                       </div>
+                    )}
+
+                    {/* Clean Home / Restore Defaults Footer */}
+                    <div className="border-t border-slate-200 pt-2.5 dark:border-slate-800">
+                      {confirmClearAll ? (
+                        <div className="flex items-center justify-between gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2">
+                          <span className="text-[11px] font-semibold text-red-500">
+                            Remove all tabs &amp; apps?
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setConfirmClearAll(false)}
+                              className="h-7 rounded-lg px-2 text-[11px] font-semibold text-slate-600 dark:text-slate-300"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClearAllDefaults();
+                                setConfirmClearAll(false);
+                                setShowNewGroupForm(true);
+                              }}
+                              className="h-7 rounded-lg bg-red-500 px-2.5 text-[11px] font-semibold text-white"
+                            >
+                              Clear All
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            disabled={accountGroups.length === 0 && quickSites.length === 0}
+                            onClick={() => setConfirmClearAll(true)}
+                            className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-red-500/25 bg-red-500/10 text-[11.5px] font-semibold text-red-500 transition-colors hover:bg-red-500/20 disabled:opacity-40"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>Clear All Defaults</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onRestoreDefaults();
+                              setShowNewGroupForm(false);
+                            }}
+                            className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-100 text-[11.5px] font-semibold text-slate-700 transition-colors hover:bg-slate-200 dark:border-slate-700 dark:bg-[#1B2434] dark:text-slate-200 dark:hover:bg-slate-700"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            <span>Restore Defaults</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-              )}
+                  </div>
+                );
+              })()}
 
               {sheet === 'appLockMenu' && (
                 <div className="space-y-2.5">

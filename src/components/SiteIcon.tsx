@@ -18,6 +18,64 @@ export function SiteIcon({ name, url, fallbackColor, className = 'h-13 w-13 roun
     );
   }
 
+  if (key.includes('gmail') || key.includes('mail.google')) {
+    return (
+      <div className={`flex items-center justify-center bg-white shadow-sm ring-1 ring-slate-200 dark:ring-slate-700 ${className}`}>
+        <svg viewBox="0 0 24 24" className="h-5.5 w-5.5" aria-hidden="true">
+          <path fill="#EA4335" d="M3 6.5V18a1.5 1.5 0 0 0 1.5 1.5H6V10l6 4.5L18 10v9.5h1.5A1.5 1.5 0 0 0 21 18V6.5A1.5 1.5 0 0 0 18.6 5.3L12 10.25 5.4 5.3A1.5 1.5 0 0 0 3 6.5z" />
+          <path fill="#4285F4" d="M3 6.5V18a1.5 1.5 0 0 0 1.5 1.5H6V10L3 7.75z" />
+          <path fill="#34A853" d="M21 6.5V18a1.5 1.5 0 0 1-1.5 1.5H18V10l3-2.25z" />
+          <path fill="#FBBC05" d="M12 10.25L18.6 5.3A1.5 1.5 0 0 1 21 6.5v1.25L12 14.5z" />
+        </svg>
+      </div>
+    );
+  }
+
+  if (key.includes('drive.google') || key === 'drive ' || key.startsWith('drive ')) {
+    return (
+      <div className={`flex items-center justify-center bg-white shadow-sm ring-1 ring-slate-200 dark:ring-slate-700 ${className}`}>
+        <svg viewBox="0 0 24 24" className="h-5.5 w-5.5" aria-hidden="true">
+          <path fill="#4285F4" d="M7.7 19.5h10.8l2.5-4.3H10.2z" />
+          <path fill="#0F9D58" d="M8.5 4.5L3 14.2l2.5 4.3 5.5-9.7z" />
+          <path fill="#FBBC05" d="M15.5 4.5h-7l5.5 9.7h7z" />
+        </svg>
+      </div>
+    );
+  }
+
+  if (key.includes('docs.google') || key.startsWith('docs ')) {
+    return (
+      <div className={`flex items-center justify-center bg-[#4285F4] text-white shadow-sm ${className}`}>
+        <svg viewBox="0 0 24 24" className="h-5.5 w-5.5 fill-none stroke-current" strokeWidth="2" aria-hidden="true">
+          <path d="M6 3h9l4 4v14H6z" />
+          <path d="M9 12h6M9 16h4" />
+        </svg>
+      </div>
+    );
+  }
+
+  if (key.includes('calendar')) {
+    return (
+      <div className={`flex items-center justify-center bg-white shadow-sm ring-1 ring-slate-200 dark:ring-slate-700 ${className}`}>
+        <div className="flex h-6 w-6 flex-col items-center justify-center rounded-md border border-[#1A73E8] text-[#1A73E8]">
+          <div className="h-1.5 w-full bg-[#1A73E8]" />
+          <span className="font-display text-[10px] font-bold leading-tight tabular-nums">31</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (key.includes('maps.google') || key.startsWith('maps ')) {
+    return (
+      <div className={`flex items-center justify-center bg-white shadow-sm ring-1 ring-slate-200 dark:ring-slate-700 ${className}`}>
+        <svg viewBox="0 0 24 24" className="h-5.5 w-5.5" aria-hidden="true">
+          <path fill="#EA4335" d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7z" />
+          <circle cx="12" cy="9" r="2.7" fill="#FFFFFF" />
+        </svg>
+      </div>
+    );
+  }
+
   if (key.includes('google')) {
     return (
       <div className={`flex items-center justify-center bg-white shadow-sm ring-1 ring-slate-200 dark:ring-slate-700 ${className}`}>
@@ -137,6 +195,16 @@ export function SiteIcon({ name, url, fallbackColor, className = 'h-13 w-13 roun
       <div className={`flex items-center justify-center bg-[#25D366] text-white shadow-sm ${className}`}>
         <svg viewBox="0 0 24 24" className="h-5.5 w-5.5 fill-current" aria-hidden="true">
           <path d="M12 2a10 10 0 0 0-8.6 15L2 22l5.2-1.4A10 10 0 1 0 12 2zm5.5 14.1c-.2.6-1.3 1.2-1.8 1.2-.5.1-1 .2-3-.6-2.4-.9-3.9-3.4-4-3.6-.1-.2-1-1.3-1-2.5s.6-1.8.8-2c.2-.2.5-.3.7-.3h.5c.2 0 .4 0 .6.4.2.5.7 1.7.8 1.8.1.1.1.3 0 .5l-.4.5c-.1.1-.2.3-.1.5.2.3.7 1.1 1.4 1.8 1 .9 1.8 1.2 2.1 1.3.2.1.4.1.5-.1l.6-.7c.2-.2.4-.2.6-.1.2.1 1.4.7 1.6.8.2.1.4.2.4.3.1.1.1.6-.1 1.2z" />
+        </svg>
+      </div>
+    );
+  }
+
+  if (key.includes('facebook')) {
+    return (
+      <div className={`flex items-center justify-center bg-[#1877F2] text-white shadow-sm ${className}`}>
+        <svg viewBox="0 0 24 24" className="h-5.5 w-5.5 fill-current" aria-hidden="true">
+          <path d="M13.5 21v-8h2.7l.4-3h-3.1V8.1c0-.9.3-1.5 1.6-1.5h1.6V3.9c-.3 0-1.3-.1-2.5-.1-2.5 0-4.2 1.5-4.2 4.3V10H7.3v3H10v8h3.5z" />
         </svg>
       </div>
     );

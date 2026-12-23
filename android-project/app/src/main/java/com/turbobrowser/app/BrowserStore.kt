@@ -141,12 +141,8 @@ class BrowserStore(context: Context) {
 
     fun getAccountGroups(): MutableList<AccountGroup> {
         val raw = prefs.getString("account_groups", null)
-        if (raw.isNullOrBlank()) {
-            val defaultGroups = mutableListOf(
-                AccountGroup("grp-account-1", "Account 1", "#0EA5E9", "acct_profile_1", false),
-                AccountGroup("grp-account-2", "Account 2", "#D946EF", "acct_profile_2", false),
-                AccountGroup("grp-other", "Other", "#F59E0B", "default", true)
-            )
+        if (raw == null) {
+            val defaultGroups = defaultAccountGroupsList()
             saveAccountGroups(defaultGroups)
             return defaultGroups
         }
@@ -169,10 +165,17 @@ class BrowserStore(context: Context) {
             }
         } catch (_: Exception) {
         }
-        if (list.none { it.isOther || it.id == "grp-other" }) {
-            list.add(AccountGroup("grp-other", "Other", "#F59E0B", "default", true))
-        }
         return list
+    }
+
+    private fun defaultAccountGroupsList(): MutableList<AccountGroup> {
+        val defaultGroups = mutableListOf(
+                AccountGroup("grp-account-1", "Account 1", "#0EA5E9", "acct_profile_1", false),
+                AccountGroup("grp-account-2", "Account 2", "#D946EF", "acct_profile_2", false),
+                AccountGroup("grp-account-3", "Account 3", "#22C55E", "acct_profile_3", false),
+                AccountGroup("grp-other", "Other", "#F59E0B", "default", true)
+            )
+        return defaultGroups
     }
 
     fun saveAccountGroups(groups: List<AccountGroup>) {
@@ -192,43 +195,84 @@ class BrowserStore(context: Context) {
 
     fun getQuickSites(): MutableList<QuickSite> {
         val raw = prefs.getString("quick_sites", null)
-        if (raw.isNullOrBlank()) {
-            val defaults = mutableListOf(
-                QuickSite("1", "GitHub", "https://github.com", "acct_profile_1", "Account 1", "grp-account-1"),
-                QuickSite("2", "Vercel", "https://vercel.com", "acct_profile_1", "Account 1", "grp-account-1"),
-                QuickSite("3", "Render", "https://render.com", "acct_profile_1", "Account 1", "grp-account-1"),
-                QuickSite("4", "Netlify", "https://www.netlify.com", "acct_profile_1", "Account 1", "grp-account-1"),
-                QuickSite("5", "AI Studio", "https://aistudio.google.com", "acct_profile_1", "Account 1", "grp-account-1"),
-                QuickSite("6", "GitHub", "https://github.com", "acct_profile_2", "Account 2", "grp-account-2"),
-                QuickSite("7", "Vercel", "https://vercel.com", "acct_profile_2", "Account 2", "grp-account-2"),
-                QuickSite("8", "Render", "https://render.com", "acct_profile_2", "Account 2", "grp-account-2"),
-                QuickSite("9", "AI Studio", "https://aistudio.google.com", "acct_profile_2", "Account 2", "grp-account-2"),
-                QuickSite("10", "YouTube", "https://m.youtube.com", "default", "", "grp-other"),
-                QuickSite("11", "Discord", "https://discord.com/app", "default", "", "grp-other"),
-                QuickSite("12", "Telegram", "https://web.telegram.org", "default", "", "grp-other"),
-                QuickSite("13", "WhatsApp", "https://web.whatsapp.com", "default", "", "grp-other")
-            )
+        if (raw == null) {
+            val defaults = defaultQuickSitesList()
             saveQuickSites(defaults)
             return defaults
         }
         val list = mutableListOf<QuickSite>()
-        val arr = JSONArray(raw)
-        for (i in 0 until arr.length()) {
-            val obj = arr.getJSONObject(i)
-            val savedProfile = obj.optString("profileId", "default").ifBlank { "default" }
-            val savedGroup = obj.optString("groupId", "").ifBlank { "grp-other" }
-            list.add(
-                QuickSite(
-                    id = obj.optString("id", i.toString()),
-                    name = obj.optString("name"),
-                    url = obj.optString("url"),
-                    profileId = savedProfile,
-                    profileLabel = obj.optString("profileLabel", ""),
-                    groupId = savedGroup
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val savedProfile = obj.optString("profileId", "default").ifBlank { "default" }
+                val savedGroup = obj.optString("groupId", "").ifBlank { "grp-other" }
+                list.add(
+                    QuickSite(
+                        id = obj.optString("id", i.toString()),
+                        name = obj.optString("name"),
+                        url = obj.optString("url"),
+                        profileId = savedProfile,
+                        profileLabel = obj.optString("profileLabel", ""),
+                        groupId = savedGroup
+                    )
                 )
-            )
+            }
+        } catch (_: Exception) {
         }
         return list
+    }
+
+    private fun defaultQuickSitesList(): MutableList<QuickSite> {
+        val defaults = mutableListOf(
+                QuickSite("site-a1-youtube", "YouTube", "https://m.youtube.com", "acct_profile_1", "Account 1", "grp-account-1"),
+                QuickSite("site-a1-instagram", "Instagram", "https://www.instagram.com", "acct_profile_1", "Account 1", "grp-account-1"),
+                QuickSite("site-a1-facebook", "Facebook", "https://m.facebook.com", "acct_profile_1", "Account 1", "grp-account-1"),
+                QuickSite("site-a1-whatsapp", "WhatsApp", "https://web.whatsapp.com", "acct_profile_1", "Account 1", "grp-account-1"),
+                QuickSite("site-a1-telegram", "Telegram", "https://web.telegram.org", "acct_profile_1", "Account 1", "grp-account-1"),
+                QuickSite("site-a2-github", "GitHub", "https://github.com", "acct_profile_2", "Account 2", "grp-account-2"),
+                QuickSite("site-a2-vercel", "Vercel", "https://vercel.com", "acct_profile_2", "Account 2", "grp-account-2"),
+                QuickSite("site-a2-netlify", "Netlify", "https://www.netlify.com", "acct_profile_2", "Account 2", "grp-account-2"),
+                QuickSite("site-a2-render", "Render", "https://render.com", "acct_profile_2", "Account 2", "grp-account-2"),
+                QuickSite("site-a2-aistudio", "AI Studio", "https://aistudio.google.com", "acct_profile_2", "Account 2", "grp-account-2"),
+                QuickSite("site-a3-gmail", "Gmail", "https://mail.google.com", "acct_profile_3", "Account 3", "grp-account-3"),
+                QuickSite("site-a3-drive", "Drive", "https://drive.google.com", "acct_profile_3", "Account 3", "grp-account-3"),
+                QuickSite("site-a3-docs", "Docs", "https://docs.google.com", "acct_profile_3", "Account 3", "grp-account-3"),
+                QuickSite("site-a3-calendar", "Calendar", "https://calendar.google.com", "acct_profile_3", "Account 3", "grp-account-3"),
+                QuickSite("site-a3-maps", "Maps", "https://maps.google.com", "acct_profile_3", "Account 3", "grp-account-3"),
+                QuickSite("site-other-google", "Google", "https://www.google.com", "default", "", "grp-other"),
+                QuickSite("site-other-wikipedia", "Wikipedia", "https://www.wikipedia.org", "default", "", "grp-other"),
+                QuickSite("site-other-discord", "Discord", "https://discord.com/app", "default", "", "grp-other"),
+                QuickSite("site-other-reddit", "Reddit", "https://www.reddit.com", "default", "", "grp-other"),
+                QuickSite("site-other-cricbuzz", "Cricbuzz", "https://www.cricbuzz.com", "default", "", "grp-other")
+            )
+        return defaults
+    }
+
+    fun moveSiteInGroup(groupId: String, siteId: String, delta: Int): Boolean {
+        val allSites = getQuickSites()
+        val groupIndices = allSites.indices.filter { allSites[it].groupId == groupId }
+        val localPos = groupIndices.indexOfFirst { allSites[it].id == siteId }
+        if (localPos < 0) return false
+        val targetLocalPos = localPos + delta
+        if (targetLocalPos !in groupIndices.indices) return false
+        val fromIdx = groupIndices[localPos]
+        val toIdx = groupIndices[targetLocalPos]
+        val temp = allSites[fromIdx]
+        allSites[fromIdx] = allSites[toIdx]
+        allSites[toIdx] = temp
+        saveQuickSites(allSites)
+        return true
+    }
+
+    fun clearAllSpacesAndApps() {
+        saveAccountGroups(emptyList())
+        saveQuickSites(emptyList())
+    }
+
+    fun restoreDefaultSpacesAndApps() {
+        saveAccountGroups(defaultAccountGroupsList())
+        saveQuickSites(defaultQuickSitesList())
     }
 
     fun saveQuickSites(sites: List<QuickSite>) {

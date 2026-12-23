@@ -29,8 +29,8 @@ import { GithubGuidePanel } from './components/GithubGuidePanel';
 
 const STORAGE_KEYS = {
   config: 'turbobrowser.config.v1',
-  groups: 'turbobrowser.groups.v2',
-  sites: 'turbobrowser.sites.v2',
+  groups: 'turbobrowser.groups.v3',
+  sites: 'turbobrowser.sites.v3',
   bookmarks: 'turbobrowser.bookmarks.v1',
   history: 'turbobrowser.history.v1',
   theme: 'turbobrowser.theme.v1',
@@ -97,27 +97,23 @@ export default function App() {
     ...readStorage<Partial<BrowserConfig>>(STORAGE_KEYS.config, {}),
   }));
   const [accountGroups, setAccountGroups] = useState<AccountGroup[]>(() => {
-    const stored = readStorage<AccountGroup[]>(STORAGE_KEYS.groups, DEFAULT_ACCOUNT_GROUPS);
-    if (!stored || stored.length === 0) return DEFAULT_ACCOUNT_GROUPS;
-    const hasOther = stored.some((g) => g.isOther || g.id === 'grp-other');
-    return hasOther
-      ? stored
-      : [
-          ...stored,
-          {
-            id: 'grp-other',
-            name: 'Other',
-            emailHint: 'General apps',
-            color: '#F59E0B',
-            profileId: 'default',
-            isOther: true,
-            createdAt: Date.now(),
-          },
-        ];
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.groups);
+      if (raw === null) return DEFAULT_ACCOUNT_GROUPS;
+      return JSON.parse(raw) as AccountGroup[];
+    } catch {
+      return DEFAULT_ACCOUNT_GROUPS;
+    }
   });
-  const [quickSites, setQuickSites] = useState<QuickSite[]>(() =>
-    readStorage<QuickSite[]>(STORAGE_KEYS.sites, DEFAULT_QUICK_SITES)
-  );
+  const [quickSites, setQuickSites] = useState<QuickSite[]>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.sites);
+      if (raw === null) return DEFAULT_QUICK_SITES;
+      return JSON.parse(raw) as QuickSite[];
+    } catch {
+      return DEFAULT_QUICK_SITES;
+    }
+  });
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>(() =>
     readStorage<BookmarkItem[]>(STORAGE_KEYS.bookmarks, [])
   );
@@ -483,13 +479,42 @@ export default function App() {
 
   const handleDeleteGroup = (id: string) => {
     const target = accountGroups.find((g) => g.id === id);
-    if (!target || target.isOther || id === 'grp-other') {
-      showToast('"Other" group cannot be removed');
-      return;
-    }
+    if (!target) return;
     setAccountGroups((prev) => prev.filter((g) => g.id !== id));
     setQuickSites((prev) => prev.filter((s) => s.groupId !== id));
     showToast(`Deleted "${target.name}"`);
+  };
+
+  const handleClearAllDefaults = () => {
+    setAccountGroups([]);
+    setQuickSites([]);
+    showToast('All tabs and apps cleared — clean home ready');
+  };
+
+  const handleRestoreDefaults = () => {
+    setAccountGroups(DEFAULT_ACCOUNT_GROUPS);
+    setQuickSites(DEFAULT_QUICK_SITES);
+    showToast('Default 4 account spaces restored');
+  };
+
+  const handleMoveSiteInGroup = (groupId: string, siteId: string, direction: 'left' | 'right') => {
+    setQuickSites((prev) => {
+      const indices: number[] = [];
+      prev.forEach((s, idx) => {
+        if ((s.groupId || 'grp-other') === groupId) indices.push(idx);
+      });
+      const posInGroup = indices.findIndex((i) => prev[i].id === siteId);
+      if (posInGroup === -1) return prev;
+      const targetPos = direction === 'left' ? posInGroup - 1 : posInGroup + 1;
+      if (targetPos < 0 || targetPos >= indices.length) return prev;
+      const next = [...prev];
+      const idxA = indices[posInGroup];
+      const idxB = indices[targetPos];
+      const temp = next[idxA];
+      next[idxA] = next[idxB];
+      next[idxB] = temp;
+      return next;
+    });
   };
 
   const handleAddSite = (
@@ -804,6 +829,9 @@ export default function App() {
               onAddGroup={handleAddGroup}
               onUpdateGroup={handleUpdateGroup}
               onDeleteGroup={handleDeleteGroup}
+              onMoveSiteInGroup={handleMoveSiteInGroup}
+              onClearAllDefaults={handleClearAllDefaults}
+              onRestoreDefaults={handleRestoreDefaults}
               appLockEnabled={appLock.enabled && Boolean(appLock.hash)}
               onSaveAppLockPattern={handleSaveAppLockPattern}
               onVerifyAppLockPattern={handleVerifyAppLockPattern}

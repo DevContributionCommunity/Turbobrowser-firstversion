@@ -31,6 +31,11 @@ object FaviconLoader {
         val key = urlOrName.lowercase()
         return when {
             key.contains("youtube") || key.contains("youtu.be") -> Color.parseColor("#FF0000")
+            key.contains("gmail") || key.contains("mail.google") -> Color.parseColor("#EA4335")
+            key.contains("drive.google") -> Color.parseColor("#34A853")
+            key.contains("docs.google") -> Color.parseColor("#4285F4")
+            key.contains("calendar.google") || key.contains("calendar") -> Color.parseColor("#1A73E8")
+            key.contains("maps.google") -> Color.parseColor("#34A853")
             key.contains("google") -> Color.parseColor("#4285F4")
             key.contains("github") -> Color.parseColor("#24292F")
             key.contains("wikipedia") -> Color.parseColor("#334155")
