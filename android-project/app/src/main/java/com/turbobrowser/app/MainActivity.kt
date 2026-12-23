@@ -34,14 +34,18 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -998,6 +1002,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<ImageButton>(R.id.btnMenu).setOnClickListener { showBrowserMenu() }
+        findViewById<ImageButton>(R.id.btnHomeSettings).setOnClickListener { showManageHomeDialog() }
 
         urlInput.setOnEditorActionListener { _, actionId, event ->
             val isGo = actionId == EditorInfo.IME_ACTION_GO ||
@@ -1013,7 +1018,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun navigateSite(site: QuickSite) {
         val target = resolveInputToUrl(site.url)
-        val siteProfile = safeProfileName(site.profileId)
+        val group = store.getAccountGroups().find { it.id == site.groupId }
+        val resolvedProfileId = group?.profileId ?: site.profileId
+        val resolvedLabel = when {
+            group != null && !group.isOther -> group.name
+            else -> site.profileLabel
+        }
+        val siteProfile = safeProfileName(resolvedProfileId)
         val active = tabManager.activeTab
         if (active != null && !active.isIncognito && safeProfileName(active.profileId) == siteProfile) {
             active.url = target
@@ -1023,13 +1034,13 @@ class MainActivity : AppCompatActivity() {
             active.previewBitmap = null
             active.webView.loadUrl(target)
         } else {
-            // Never mix logins across profiles: open a dedicated WebView bound to site.profileId
+            // Never mix logins across profiles: open a dedicated WebView bound to group/site profileId
             tabManager.createTab(
                 initialUrl = target,
                 isIncognito = false,
                 switchToTab = true,
                 profileId = siteProfile,
-                profileLabel = site.profileLabel
+                profileLabel = resolvedLabel
             )
         }
         urlInput.clearFocus()
@@ -1102,196 +1113,273 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun parseGroupColor(hex: String): Int {
+        return try {
+            Color.parseColor(hex)
+        } catch (_: Exception) {
+            Color.parseColor("#0EA5E9")
+        }
+    }
+
+    private fun withAlpha(color: Int, alpha: Int): Int {
+        return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
+    }
+
     private fun renderQuickSites() {
         quickSitesContainer.removeAllViews()
+        val groups = store.getAccountGroups()
         val sites = store.getQuickSites()
-        val surfaceColor = ContextCompat.getColor(this, R.color.tb_surface)
-        val borderColor = ContextCompat.getColor(this, R.color.tb_border)
-        val textColor = ContextCompat.getColor(this, R.color.tb_text_primary)
+        val otherGroupId = groups.find { it.isOther || it.id == "grp-other" }?.id ?: groups.lastOrNull()?.id ?: "grp-other"
 
-        // Build clean 4-column modern Speed Dial squircle grid + trailing "+ Add" tile
-        val totalCells = sites.size + 1
-        val cols = 4
-        val rows = (totalCells + cols - 1) / cols
+        for (group in groups) {
+            val groupColor = parseGroupColor(group.colorHex)
+            val groupSites = sites.filter { s ->
+                s.groupId == group.id || (s.groupId.isBlank() && group.id == otherGroupId)
+            }
 
-        for (r in 0 until rows) {
-            val rowLayout = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
+            // Wrapper for folder tab ear + horizontal scroll card (NO per-row edit icon)
+            val groupWrapper = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(18) }
+                ).apply { bottomMargin = dp(14) }
             }
 
-            for (c in 0 until cols) {
-                val index = r * cols + c
+            // Top-left folder tab header showing the user's account/Gmail name
+            val tabEar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(5), dp(14), dp(5))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadii = floatArrayOf(
+                        dp(13).toFloat(), dp(13).toFloat(),
+                        dp(13).toFloat(), dp(13).toFloat(),
+                        0f, 0f,
+                        0f, 0f
+                    )
+                    setColor(Color.parseColor("#0E1523"))
+                    setStroke(dp(1), withAlpha(groupColor, 215))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+
+            val dot = View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(groupColor)
+                }
+                layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply {
+                    marginEnd = dp(6)
+                }
+            }
+
+            val groupTitle = TextView(this).apply {
+                text = group.name
+                textSize = 12f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(Color.WHITE)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            }
+
+            tabEar.addView(dot)
+            tabEar.addView(groupTitle)
+
+            // Glowing bordered card container with single horizontal scrollable row
+            val cardFrame = FrameLayout(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadii = floatArrayOf(
+                        0f, 0f,
+                        dp(18).toFloat(), dp(18).toFloat(),
+                        dp(18).toFloat(), dp(18).toFloat(),
+                        dp(18).toFloat(), dp(18).toFloat()
+                    )
+                    setColor(Color.parseColor("#F00E1523"))
+                    setStroke(dp(1), withAlpha(groupColor, 205))
+                }
+                elevation = dp(3).toFloat()
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = -dp(1) }
+            }
+
+            val hScroll = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_NEVER
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+
+            val rowStrip = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.TOP
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            }
+
+            for (site in groupSites) {
                 val cell = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_HORIZONTAL
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    setPadding(dp(4), dp(2), dp(4), dp(2))
-                }
-
-                if (index < sites.size) {
-                    val site = sites[index]
-                    cell.isClickable = true
-                    cell.isFocusable = true
-                    cell.setOnClickListener { navigateSite(site) }
-                    cell.setOnLongClickListener {
-                        cell.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                        val profileNote = if (site.profileId != "default" && site.profileLabel.isNotBlank()) {
-                            " (${site.profileLabel})"
-                        } else {
-                            ""
-                        }
-                        AlertDialog.Builder(this)
-                            .setTitle("Remove shortcut?")
-                            .setMessage("Remove ${site.name}$profileNote from Speed Dial?")
-                            .setPositiveButton("Remove") { _, _ ->
-                                val updated = store.getQuickSites().filterNot { it.id == site.id }
-                                store.saveQuickSites(updated)
-                                renderQuickSites()
-                            }
-                            .setNegativeButton("Cancel", null)
-                            .show()
+                    isClickable = true
+                    isFocusable = true
+                    setPadding(dp(3), dp(2), dp(3), dp(2))
+                    layoutParams = LinearLayout.LayoutParams(dp(68), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(4)
+                    }
+                    setOnClickListener { navigateSite(site) }
+                    setOnLongClickListener {
+                        cellLongPressOptions(site)
                         true
                     }
-
-                    val iconWrapper = FrameLayout(this).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(64), dp(62))
-                    }
-
-                    val iconFrame = FrameLayout(this).apply {
-                        clipToOutline = true
-                        elevation = dp(2).toFloat()
-                        background = GradientDrawable().apply {
-                            shape = GradientDrawable.RECTANGLE
-                            cornerRadius = dp(18).toFloat()
-                            setColor(FaviconLoader.brandColorFor(site.url.ifBlank { site.name }))
-                            setStroke(dp(1), Color.parseColor("#22FFFFFF"))
-                        }
-                        layoutParams = FrameLayout.LayoutParams(dp(58), dp(58)).apply {
-                            gravity = Gravity.CENTER
-                        }
-                    }
-
-                    val letterFallback = TextView(this).apply {
-                        text = site.name.trim().firstOrNull()?.uppercase() ?: "W"
-                        textSize = 20f
-                        gravity = Gravity.CENTER
-                        setTextColor(Color.WHITE)
-                        setTypeface(typeface, android.graphics.Typeface.BOLD)
-                        layoutParams = FrameLayout.LayoutParams(
-                            FrameLayout.LayoutParams.MATCH_PARENT,
-                            FrameLayout.LayoutParams.MATCH_PARENT
-                        )
-                    }
-
-                    val faviconView = ImageView(this).apply {
-                        scaleType = ImageView.ScaleType.FIT_CENTER
-                        setPadding(dp(10), dp(10), dp(10), dp(10))
-                        visibility = View.GONE
-                        layoutParams = FrameLayout.LayoutParams(
-                            FrameLayout.LayoutParams.MATCH_PARENT,
-                            FrameLayout.LayoutParams.MATCH_PARENT
-                        )
-                    }
-
-                    iconFrame.addView(letterFallback)
-                    iconFrame.addView(faviconView)
-                    iconWrapper.addView(iconFrame)
-
-                    if (safeProfileName(site.profileId) != "default") {
-                        val badgeLabel = site.profileLabel.trim().ifBlank { "A2" }.take(2).uppercase()
-                        val accountBadge = TextView(this).apply {
-                            text = badgeLabel
-                            textSize = 8.5f
-                            gravity = Gravity.CENTER
-                            setTextColor(Color.WHITE)
-                            setTypeface(typeface, android.graphics.Typeface.BOLD)
-                            elevation = dp(4).toFloat()
-                            background = GradientDrawable().apply {
-                                shape = GradientDrawable.RECTANGLE
-                                cornerRadius = dp(9).toFloat()
-                                setColor(profileColorFor(site.profileId))
-                                setStroke(dp(1), Color.parseColor("#0B0F17"))
-                            }
-                            setPadding(dp(4), dp(1), dp(4), dp(1))
-                            layoutParams = FrameLayout.LayoutParams(
-                                FrameLayout.LayoutParams.WRAP_CONTENT,
-                                dp(18)
-                            ).apply {
-                                gravity = Gravity.TOP or Gravity.END
-                            }
-                        }
-                        iconWrapper.addView(accountBadge)
-                    }
-
-                    FaviconLoader.loadInto(site.url, faviconView) {
-                        iconFrame.background = GradientDrawable().apply {
-                            shape = GradientDrawable.RECTANGLE
-                            cornerRadius = dp(18).toFloat()
-                            setColor(Color.WHITE)
-                            setStroke(dp(1), Color.parseColor("#33FFFFFF"))
-                        }
-                        letterFallback.visibility = View.GONE
-                        faviconView.visibility = View.VISIBLE
-                    }
-
-                    val label = TextView(this).apply {
-                        text = site.name
-                        textSize = 11.5f
-                        gravity = Gravity.CENTER
-                        maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.END
-                        setTextColor(Color.parseColor("#CBD5E1"))
-                        layoutParams = LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT,
-                            LinearLayout.LayoutParams.WRAP_CONTENT
-                        ).apply { topMargin = dp(5) }
-                    }
-
-                    cell.addView(iconWrapper)
-                    cell.addView(label)
-                } else if (index == sites.size) {
-                    // Clean "+ Add" dashed squircle tile right inside the grid
-                    cell.setOnClickListener { showAddSiteDialog() }
-                    val addFrame = FrameLayout(this).apply {
-                        background = GradientDrawable().apply {
-                            shape = GradientDrawable.RECTANGLE
-                            cornerRadius = dp(18).toFloat()
-                            setColor(surfaceColor)
-                            setStroke(dp(1), borderColor, dp(5).toFloat(), dp(4).toFloat())
-                        }
-                        layoutParams = LinearLayout.LayoutParams(dp(58), dp(58))
-                    }
-                    val plusIcon = ImageView(this).apply {
-                        setImageResource(R.drawable.ic_nav_plus)
-                        setColorFilter(ContextCompat.getColor(this@MainActivity, R.color.tb_text_secondary))
-                        layoutParams = FrameLayout.LayoutParams(dp(22), dp(22)).apply {
-                            gravity = Gravity.CENTER
-                        }
-                    }
-                    addFrame.addView(plusIcon)
-
-                    val addLabel = TextView(this).apply {
-                        text = "Add"
-                        textSize = 11.5f
-                        gravity = Gravity.CENTER
-                        setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tb_text_secondary))
-                        layoutParams = LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT,
-                            LinearLayout.LayoutParams.WRAP_CONTENT
-                        ).apply { topMargin = dp(7) }
-                    }
-                    cell.addView(addFrame)
-                    cell.addView(addLabel)
                 }
-                rowLayout.addView(cell)
+
+                val iconFrame = FrameLayout(this).apply {
+                    clipToOutline = true
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(15).toFloat()
+                        setColor(FaviconLoader.brandColorFor(site.url.ifBlank { site.name }))
+                        setStroke(dp(1), withAlpha(groupColor, 110))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(dp(50), dp(50))
+                }
+
+                val letterFallback = TextView(this).apply {
+                    text = site.name.trim().firstOrNull()?.uppercase() ?: "W"
+                    textSize = 18f
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.WHITE)
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                }
+
+                val faviconView = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setPadding(dp(9), dp(9), dp(9), dp(9))
+                    visibility = View.GONE
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                }
+
+                iconFrame.addView(letterFallback)
+                iconFrame.addView(faviconView)
+
+                FaviconLoader.loadInto(site.url, faviconView) {
+                    iconFrame.background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(15).toFloat()
+                        setColor(Color.WHITE)
+                        setStroke(dp(1), withAlpha(groupColor, 120))
+                    }
+                    letterFallback.visibility = View.GONE
+                    faviconView.visibility = View.VISIBLE
+                }
+
+                val label = TextView(this).apply {
+                    text = site.name
+                    textSize = 10.5f
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(Color.parseColor("#E2E8F0"))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(4) }
+                }
+
+                cell.addView(iconFrame)
+                cell.addView(label)
+                rowStrip.addView(cell)
             }
-            quickSitesContainer.addView(rowLayout)
+
+            // Always ONE empty dashed + Add icon at the end of EVERY row
+            val addCell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                isClickable = true
+                isFocusable = true
+                setPadding(dp(3), dp(2), dp(3), dp(2))
+                layoutParams = LinearLayout.LayoutParams(dp(68), LinearLayout.LayoutParams.WRAP_CONTENT)
+                setOnClickListener { showAddSiteDialog(preselectedGroupId = group.id) }
+            }
+
+            val addFrame = FrameLayout(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(15).toFloat()
+                    setColor(Color.parseColor("#0FFFFFFF"))
+                    setStroke(dp(1), withAlpha(groupColor, 140), dp(4).toFloat(), dp(3).toFloat())
+                }
+                layoutParams = LinearLayout.LayoutParams(dp(50), dp(50))
+            }
+
+            val plusIcon = ImageView(this).apply {
+                setImageResource(R.drawable.ic_nav_plus)
+                setColorFilter(Color.parseColor("#CBD5E1"))
+                layoutParams = FrameLayout.LayoutParams(dp(20), dp(20)).apply {
+                    gravity = Gravity.CENTER
+                }
+            }
+            addFrame.addView(plusIcon)
+
+            val addLabel = TextView(this).apply {
+                text = "Add"
+                textSize = 10.5f
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor("#94A3B8"))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(4) }
+            }
+
+            addCell.addView(addFrame)
+            addCell.addView(addLabel)
+            rowStrip.addView(addCell)
+
+            hScroll.addView(rowStrip)
+            cardFrame.addView(hScroll)
+            groupWrapper.addView(tabEar)
+            groupWrapper.addView(cardFrame)
+            quickSitesContainer.addView(groupWrapper)
         }
         renderRecentEntries()
+    }
+
+    private fun cellLongPressOptions(site: QuickSite) {
+        val options = arrayOf("Edit App", "Remove Shortcut", "Cancel")
+        AlertDialog.Builder(this)
+            .setTitle(site.name)
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> showEditSiteDialog(site)
+                    1 -> {
+                        val updated = store.getQuickSites().filterNot { it.id == site.id }
+                        store.saveQuickSites(updated)
+                        renderQuickSites()
+                    }
+                }
+            }
+            .show()
     }
 
     private fun renderRecentEntries() {
@@ -1399,71 +1487,272 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showAddSiteDialog() {
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 12)
-        }
-        val nameInput = EditText(this).apply { hint = "Website name (e.g. Google Work)" }
-        val urlField = EditText(this).apply { hint = "URL (e.g. https://google.com)" }
-        val separateCheck = CheckBox(this).apply {
-            text = "Separate account login (own cookies & Gmail)"
-            setPadding(0, 16, 0, 8)
-        }
-        val accountLabelInput = EditText(this).apply {
-            hint = "Account label (optional, e.g. Work, A2)"
-            visibility = View.GONE
-        }
-        separateCheck.setOnCheckedChangeListener { _, isChecked ->
-            accountLabelInput.visibility = if (isChecked) View.VISIBLE else View.GONE
-        }
-        layout.addView(nameInput)
-        layout.addView(urlField)
-        layout.addView(separateCheck)
-        layout.addView(accountLabelInput)
+    private fun showManageHomeDialog() {
+        val options = arrayOf(
+            "Add Account Tab (New Gmail Space)",
+            "Manage / Edit / Delete Account Tabs",
+            "Add New App Shortcut",
+            "Manage / Edit / Delete Apps",
+            "Close"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Manage Spaces & Apps")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> showAddOrEditGroupDialog(null)
+                    1 -> showManageGroupsListDialog()
+                    2 -> showAddSiteDialog(null)
+                    3 -> showManageAppsListDialog()
+                }
+            }
+            .show()
+    }
+
+    private fun showManageGroupsListDialog() {
+        val groups = store.getAccountGroups()
+        val sites = store.getQuickSites()
+        val labels = groups.map { grp ->
+            val count = sites.count { it.groupId == grp.id }
+            val tag = if (grp.isOther) "General" else "Own login"
+            "${grp.name}  ($count apps · $tag)"
+        }.toTypedArray()
 
         AlertDialog.Builder(this)
-            .setTitle("Add Quick Site")
+            .setTitle("Account Tabs")
+            .setItems(labels) { _, index ->
+                val selected = groups[index]
+                val actions = if (selected.isOther || selected.id == "grp-other") {
+                    arrayOf("Edit Name / Color", "Add App Here", "Cancel")
+                } else {
+                    arrayOf("Edit Name / Color", "Add App Here", "Delete Tab & Its Apps", "Cancel")
+                }
+                AlertDialog.Builder(this)
+                    .setTitle(selected.name)
+                    .setItems(actions) { _, act ->
+                        when (act) {
+                            0 -> showAddOrEditGroupDialog(selected)
+                            1 -> showAddSiteDialog(preselectedGroupId = selected.id)
+                            2 -> if (!selected.isOther && selected.id != "grp-other") {
+                                val nextGroups = store.getAccountGroups().filterNot { it.id == selected.id }
+                                val nextSites = store.getQuickSites().filterNot { it.groupId == selected.id }
+                                store.saveAccountGroups(nextGroups)
+                                store.saveQuickSites(nextSites)
+                                renderQuickSites()
+                                Toast.makeText(this, "Deleted ${selected.name}", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                    .show()
+            }
+            .setPositiveButton("+ New Tab") { _, _ -> showAddOrEditGroupDialog(null) }
+            .setNegativeButton("Back") { _, _ -> showManageHomeDialog() }
+            .show()
+    }
+
+    private fun showAddOrEditGroupDialog(existing: AccountGroup?) {
+        val palette = listOf("#0EA5E9", "#D946EF", "#22C55E", "#F59E0B", "#8B5CF6", "#F43F5E")
+        val paletteNames = arrayOf("Cyan Blue", "Magenta", "Neon Green", "Amber Gold", "Violet", "Coral Rose")
+        var selectedHex = existing?.colorHex ?: palette[(store.getAccountGroups().size) % palette.size]
+
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(6))
+        }
+
+        val nameInput = EditText(this).apply {
+            hint = "Account / Gmail name (e.g. ZancyVerma)"
+            setText(existing?.name.orEmpty())
+        }
+        val colorSpinner = Spinner(this)
+        colorSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, paletteNames)
+        val initialIdx = palette.indexOfFirst { it.equals(selectedHex, ignoreCase = true) }.coerceAtLeast(0)
+        colorSpinner.setSelection(initialIdx)
+
+        layout.addView(nameInput)
+        layout.addView(TextView(this).apply {
+            text = "Folder glow color"
+            textSize = 12f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, dp(12), 0, dp(4))
+        })
+        layout.addView(colorSpinner)
+
+        AlertDialog.Builder(this)
+            .setTitle(if (existing == null) "New Account Tab" else "Edit Account Tab")
+            .setView(layout)
+            .setPositiveButton("Save") { _, _ ->
+                val cleanName = nameInput.text.toString().trim()
+                if (cleanName.isNotEmpty()) {
+                    selectedHex = palette[colorSpinner.selectedItemPosition.coerceIn(palette.indices)]
+                    val groups = store.getAccountGroups()
+                    if (existing == null) {
+                        val newId = "grp_${System.currentTimeMillis()}"
+                        val newProfileId = "acct_${System.currentTimeMillis()}"
+                        val newGrp = AccountGroup(newId, cleanName, selectedHex, newProfileId, false)
+                        val otherIdx = groups.indexOfFirst { it.isOther || it.id == "grp-other" }
+                        if (otherIdx >= 0) groups.add(otherIdx, newGrp) else groups.add(newGrp)
+                        store.saveAccountGroups(groups)
+                        Toast.makeText(this, "Added '$cleanName' tab", Toast.LENGTH_SHORT).show()
+                    } else {
+                        val idx = groups.indexOfFirst { it.id == existing.id }
+                        if (idx >= 0) {
+                            groups[idx] = existing.copy(name = cleanName, colorHex = selectedHex)
+                            store.saveAccountGroups(groups)
+                            val updatedSites = store.getQuickSites().map {
+                                if (it.groupId == existing.id && !existing.isOther) it.copy(profileLabel = cleanName) else it
+                            }
+                            store.saveQuickSites(updatedSites)
+                            Toast.makeText(this, "Updated '$cleanName'", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    renderQuickSites()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showManageAppsListDialog() {
+        val sites = store.getQuickSites()
+        val groups = store.getAccountGroups()
+        if (sites.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("Manage Apps")
+                .setMessage("No apps added yet.")
+                .setPositiveButton("+ Add App") { _, _ -> showAddSiteDialog(null) }
+                .setNegativeButton("Close", null)
+                .show()
+            return
+        }
+        val labels = sites.map { s ->
+            val gName = groups.find { it.id == s.groupId }?.name ?: "Other"
+            "${s.name}  ($gName · ${FaviconLoader.hostOf(s.url)})"
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("Manage Apps")
+            .setItems(labels) { _, index ->
+                cellLongPressOptions(sites[index])
+            }
+            .setPositiveButton("+ Add App") { _, _ -> showAddSiteDialog(null) }
+            .setNegativeButton("Back") { _, _ -> showManageHomeDialog() }
+            .show()
+    }
+
+    private fun showEditSiteDialog(site: QuickSite) {
+        val groups = store.getAccountGroups()
+        val groupNames = groups.map { it.name }.toTypedArray()
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(6))
+        }
+        val nameInput = EditText(this).apply {
+            hint = "App name"
+            setText(site.name)
+        }
+        val urlField = EditText(this).apply {
+            hint = "URL"
+            setText(site.url)
+        }
+        val groupSpinner = Spinner(this)
+        groupSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, groupNames)
+        val initialIdx = groups.indexOfFirst { it.id == site.groupId }.coerceAtLeast(0)
+        groupSpinner.setSelection(initialIdx)
+
+        layout.addView(nameInput)
+        layout.addView(urlField)
+        layout.addView(TextView(this).apply {
+            text = "Account tab"
+            textSize = 12f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, dp(10), 0, dp(4))
+        })
+        layout.addView(groupSpinner)
+
+        AlertDialog.Builder(this)
+            .setTitle("Edit App")
             .setView(layout)
             .setPositiveButton("Save") { _, _ ->
                 val name = nameInput.text.toString().trim()
                 val rawUrl = urlField.text.toString().trim()
                 if (name.isNotEmpty() && rawUrl.isNotEmpty()) {
                     val normalized = if (rawUrl.startsWith("http")) rawUrl else "https://$rawUrl"
-                    val isSeparate = separateCheck.isChecked
-                    val profileId = if (isSeparate) "acct_${System.currentTimeMillis()}" else "default"
-                    val profileLabel = if (isSeparate) {
-                        accountLabelInput.text.toString().trim().ifBlank { "A${store.nextAccountNumber()}" }
-                    } else {
-                        ""
+                    val targetGroup = groups.getOrNull(groupSpinner.selectedItemPosition) ?: groups.first()
+                    val updated = store.getQuickSites().map {
+                        if (it.id == site.id) {
+                            it.copy(
+                                name = name,
+                                url = normalized,
+                                groupId = targetGroup.id,
+                                profileId = targetGroup.profileId,
+                                profileLabel = if (targetGroup.isOther) "" else targetGroup.name
+                            )
+                        } else {
+                            it
+                        }
                     }
+                    store.saveQuickSites(updated)
+                    renderQuickSites()
+                    Toast.makeText(this, "App updated", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showAddSiteDialog(preselectedGroupId: String? = null) {
+        val groups = store.getAccountGroups()
+        val groupNames = groups.map { grp ->
+            if (grp.isOther) "${grp.name} (General)" else "${grp.name} (Own login)"
+        }.toTypedArray()
+
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(6))
+        }
+        val groupSpinner = Spinner(this)
+        groupSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, groupNames)
+        if (!preselectedGroupId.isNullOrBlank()) {
+            val match = groups.indexOfFirst { it.id == preselectedGroupId }
+            if (match >= 0) groupSpinner.setSelection(match)
+        }
+        val nameInput = EditText(this).apply { hint = "App name (e.g. Gmail, GitHub)" }
+        val urlField = EditText(this).apply { hint = "URL (e.g. https://google.com)" }
+
+        layout.addView(groupSpinner)
+        layout.addView(nameInput)
+        layout.addView(urlField)
+
+        AlertDialog.Builder(this)
+            .setTitle("Add App Shortcut")
+            .setView(layout)
+            .setPositiveButton("Save") { _, _ ->
+                val name = nameInput.text.toString().trim()
+                val rawUrl = urlField.text.toString().trim()
+                if (name.isNotEmpty() && rawUrl.isNotEmpty()) {
+                    val normalized = if (rawUrl.startsWith("http")) rawUrl else "https://$rawUrl"
+                    val targetGroup = groups.getOrNull(groupSpinner.selectedItemPosition) ?: groups.first()
                     val updated = store.getQuickSites()
                     updated.add(
-                        0,
                         QuickSite(
                             id = UUID.randomUUID().toString(),
                             name = name,
                             url = normalized,
-                            profileId = profileId,
-                            profileLabel = profileLabel
+                            profileId = targetGroup.profileId,
+                            profileLabel = if (targetGroup.isOther) "" else targetGroup.name,
+                            groupId = targetGroup.id
                         )
                     )
                     store.saveQuickSites(updated)
                     renderQuickSites()
-                    if (isSeparate) {
-                        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                            Toast.makeText(
-                                this,
-                                "Separate account profile '$profileLabel' ready",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        } else {
-                            Toast.makeText(
-                                this,
-                                "Update Android System WebView to enable separate logins",
-                                Toast.LENGTH_LONG
-                            ).show()
-                        }
+                    if (!targetGroup.isOther && !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                        Toast.makeText(
+                            this,
+                            "Update Android System WebView to enable separate logins",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        Toast.makeText(this, "Added to ${targetGroup.name}", Toast.LENGTH_SHORT).show()
                     }
                 }
             }

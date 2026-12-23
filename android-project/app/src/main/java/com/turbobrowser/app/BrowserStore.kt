@@ -7,12 +7,21 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.security.SecureRandom
 
+data class AccountGroup(
+    val id: String,
+    val name: String,
+    val colorHex: String,
+    val profileId: String,
+    val isOther: Boolean = false
+)
+
 data class QuickSite(
     val id: String,
     val name: String,
     val url: String,
     val profileId: String = "default",
-    val profileLabel: String = ""
+    val profileLabel: String = "",
+    val groupId: String = "grp-other"
 )
 
 data class SavedEntry(
@@ -130,16 +139,74 @@ class BrowserStore(context: Context) {
         return next
     }
 
+    fun getAccountGroups(): MutableList<AccountGroup> {
+        val raw = prefs.getString("account_groups", null)
+        if (raw.isNullOrBlank()) {
+            val defaultGroups = mutableListOf(
+                AccountGroup("grp-account-1", "Account 1", "#0EA5E9", "acct_profile_1", false),
+                AccountGroup("grp-account-2", "Account 2", "#D946EF", "acct_profile_2", false),
+                AccountGroup("grp-other", "Other", "#F59E0B", "default", true)
+            )
+            saveAccountGroups(defaultGroups)
+            return defaultGroups
+        }
+        val list = mutableListOf<AccountGroup>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val id = obj.optString("id", "grp_$i")
+                val isOther = obj.optBoolean("isOther", id == "grp-other")
+                list.add(
+                    AccountGroup(
+                        id = id,
+                        name = obj.optString("name", if (isOther) "Other" else "Account"),
+                        colorHex = obj.optString("colorHex", "#0EA5E9").ifBlank { "#0EA5E9" },
+                        profileId = obj.optString("profileId", if (isOther) "default" else id).ifBlank { if (isOther) "default" else id },
+                        isOther = isOther
+                    )
+                )
+            }
+        } catch (_: Exception) {
+        }
+        if (list.none { it.isOther || it.id == "grp-other" }) {
+            list.add(AccountGroup("grp-other", "Other", "#F59E0B", "default", true))
+        }
+        return list
+    }
+
+    fun saveAccountGroups(groups: List<AccountGroup>) {
+        val arr = JSONArray()
+        for (grp in groups) {
+            arr.put(
+                JSONObject()
+                    .put("id", grp.id)
+                    .put("name", grp.name)
+                    .put("colorHex", grp.colorHex)
+                    .put("profileId", grp.profileId)
+                    .put("isOther", grp.isOther)
+            )
+        }
+        prefs.edit().putString("account_groups", arr.toString()).apply()
+    }
+
     fun getQuickSites(): MutableList<QuickSite> {
         val raw = prefs.getString("quick_sites", null)
         if (raw.isNullOrBlank()) {
             val defaults = mutableListOf(
-                QuickSite("1", "Google", "https://www.google.com"),
-                QuickSite("2", "YouTube", "https://m.youtube.com"),
-                QuickSite("3", "Wikipedia", "https://www.wikipedia.org"),
-                QuickSite("4", "GitHub", "https://github.com"),
-                QuickSite("5", "DuckDuckGo", "https://duckduckgo.com"),
-                QuickSite("6", "Reddit", "https://www.reddit.com")
+                QuickSite("1", "GitHub", "https://github.com", "acct_profile_1", "Account 1", "grp-account-1"),
+                QuickSite("2", "Vercel", "https://vercel.com", "acct_profile_1", "Account 1", "grp-account-1"),
+                QuickSite("3", "Render", "https://render.com", "acct_profile_1", "Account 1", "grp-account-1"),
+                QuickSite("4", "Netlify", "https://www.netlify.com", "acct_profile_1", "Account 1", "grp-account-1"),
+                QuickSite("5", "AI Studio", "https://aistudio.google.com", "acct_profile_1", "Account 1", "grp-account-1"),
+                QuickSite("6", "GitHub", "https://github.com", "acct_profile_2", "Account 2", "grp-account-2"),
+                QuickSite("7", "Vercel", "https://vercel.com", "acct_profile_2", "Account 2", "grp-account-2"),
+                QuickSite("8", "Render", "https://render.com", "acct_profile_2", "Account 2", "grp-account-2"),
+                QuickSite("9", "AI Studio", "https://aistudio.google.com", "acct_profile_2", "Account 2", "grp-account-2"),
+                QuickSite("10", "YouTube", "https://m.youtube.com", "default", "", "grp-other"),
+                QuickSite("11", "Discord", "https://discord.com/app", "default", "", "grp-other"),
+                QuickSite("12", "Telegram", "https://web.telegram.org", "default", "", "grp-other"),
+                QuickSite("13", "WhatsApp", "https://web.whatsapp.com", "default", "", "grp-other")
             )
             saveQuickSites(defaults)
             return defaults
@@ -148,13 +215,16 @@ class BrowserStore(context: Context) {
         val arr = JSONArray(raw)
         for (i in 0 until arr.length()) {
             val obj = arr.getJSONObject(i)
+            val savedProfile = obj.optString("profileId", "default").ifBlank { "default" }
+            val savedGroup = obj.optString("groupId", "").ifBlank { "grp-other" }
             list.add(
                 QuickSite(
                     id = obj.optString("id", i.toString()),
                     name = obj.optString("name"),
                     url = obj.optString("url"),
-                    profileId = obj.optString("profileId", "default").ifBlank { "default" },
-                    profileLabel = obj.optString("profileLabel", "")
+                    profileId = savedProfile,
+                    profileLabel = obj.optString("profileLabel", ""),
+                    groupId = savedGroup
                 )
             )
         }
@@ -171,6 +241,7 @@ class BrowserStore(context: Context) {
                     .put("url", site.url)
                     .put("profileId", site.profileId)
                     .put("profileLabel", site.profileLabel)
+                    .put("groupId", site.groupId)
             )
         }
         prefs.edit().putString("quick_sites", arr.toString()).apply()

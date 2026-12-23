@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ExternalLink, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
-import type { QuickSite, SiteCategory } from '../types/browser';
+import type { AccountGroup, QuickSite, SiteCategory } from '../types/browser';
 import { ACCENT_SWATCHES, getDisplayHost } from '../lib/browserUtils';
 import { SiteIcon } from './SiteIcon';
 
@@ -8,8 +8,15 @@ const CATEGORIES: SiteCategory[] = ['All', 'Search', 'Video', 'Social', 'News', 
 
 interface QuickSitesManagerProps {
   sites: QuickSite[];
+  groups: AccountGroup[];
   accentColor: string;
-  onAddSite: (name: string, url: string, category: Exclude<SiteCategory, 'All'>, accent: string) => void;
+  onAddSite: (
+    name: string,
+    url: string,
+    category: Exclude<SiteCategory, 'All'>,
+    accent: string,
+    groupId?: string
+  ) => void;
   onRemoveSite: (id: string) => void;
   onOpenSite: (url: string) => void;
   onResetDefaults: () => void;
@@ -17,6 +24,7 @@ interface QuickSitesManagerProps {
 
 export function QuickSitesManager({
   sites,
+  groups,
   accentColor,
   onAddSite,
   onRemoveSite,
@@ -26,6 +34,7 @@ export function QuickSitesManager({
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [category, setCategory] = useState<Exclude<SiteCategory, 'All'>>('Tools');
+  const [groupId, setGroupId] = useState<string>(() => groups[0]?.id || 'grp-other');
   const [siteAccent, setSiteAccent] = useState(accentColor);
   const [filterCategory, setFilterCategory] = useState<SiteCategory>('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -45,7 +54,7 @@ export function QuickSitesManager({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !url.trim()) return;
-    onAddSite(name.trim(), url.trim(), category, siteAccent);
+    onAddSite(name.trim(), url.trim(), category, siteAccent, groupId);
     setName('');
     setUrl('');
   };
@@ -100,6 +109,19 @@ export function QuickSitesManager({
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-3">
+            <select
+              aria-label="Account Space"
+              value={groups.some((g) => g.id === groupId) ? groupId : groups[0]?.id || ''}
+              onChange={(e) => setGroupId(e.target.value)}
+              className="h-10 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-800 outline-none dark:border-slate-700 dark:bg-[#0B0F17] dark:text-slate-200"
+            >
+              {groups.map((grp) => (
+                <option key={grp.id} value={grp.id}>
+                  {grp.name}
+                </option>
+              ))}
+            </select>
+
             <select
               aria-label="Category"
               value={category}
@@ -213,6 +235,8 @@ export function QuickSitesManager({
                   </div>
                   <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                     <span className="truncate font-mono">{getDisplayHost(site.url)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{groups.find((g) => g.id === site.groupId)?.name || 'Other'}</span>
                     <span aria-hidden="true">·</span>
                     <span>{site.category}</span>
                   </div>

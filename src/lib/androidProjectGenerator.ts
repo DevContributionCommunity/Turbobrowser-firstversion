@@ -1,6 +1,6 @@
 import JSZip from 'jszip';
-import type { BrowserConfig, GeneratedFile, QuickSite } from '../types/browser';
-import { sanitizePackageId, SEARCH_ENGINES } from './browserUtils';
+import type { AccountGroup, BrowserConfig, GeneratedFile, QuickSite } from '../types/browser';
+import { DEFAULT_ACCOUNT_GROUPS, sanitizePackageId, SEARCH_ENGINES } from './browserUtils';
 
 import workflowRaw from '../../.github/workflows/build-apk.yml?raw';
 import mainActivityRaw from '../../android-project/app/src/main/java/com/turbobrowser/app/MainActivity.kt?raw';
@@ -27,6 +27,7 @@ import icNavRefreshRaw from '../../android-project/app/src/main/res/drawable/ic_
 import icNavMenuRaw from '../../android-project/app/src/main/res/drawable/ic_nav_menu.xml?raw';
 import icNavCloseRaw from '../../android-project/app/src/main/res/drawable/ic_nav_close.xml?raw';
 import icNavPlusRaw from '../../android-project/app/src/main/res/drawable/ic_nav_plus.xml?raw';
+import icNavSettingsRaw from '../../android-project/app/src/main/res/drawable/ic_nav_settings.xml?raw';
 import settingsGradleRaw from '../../android-project/settings.gradle.kts?raw';
 import rootGradleRaw from '../../android-project/build.gradle.kts?raw';
 import gradlePropertiesRaw from '../../android-project/gradle.properties?raw';
@@ -50,7 +51,8 @@ function applyPackage(source: string, pkg: string): string {
 
 export function generateAndroidProjectFiles(
   config: BrowserConfig,
-  sites: QuickSite[]
+  sites: QuickSite[],
+  groups: AccountGroup[] = DEFAULT_ACCOUNT_GROUPS
 ): GeneratedFile[] {
   const appName = config.appName.trim() || 'TurboBrowser';
   const safeSlug = appName.replace(/[^a-zA-Z0-9_-]/g, '') || 'TurboBrowser';
@@ -59,11 +61,20 @@ export function generateAndroidProjectFiles(
   const accent = /^#[0-9A-Fa-f]{6}$/.test(config.accentColor) ? config.accentColor : '#3B82F6';
   const searchEngineBase = SEARCH_ENGINES[config.searchEngine].baseUrl;
 
-  const sitesKotlinBlock = sites
+  const groupsKotlinBlock = groups
     .map(
-      (s, i) =>
-        `                QuickSite("${i + 1}", "${escapeKotlinString(s.name)}", "${escapeKotlinString(s.url)}")`
+      (g) =>
+        `                AccountGroup("${escapeKotlinString(g.id)}", "${escapeKotlinString(g.name)}", "${escapeKotlinString(g.color)}", "${escapeKotlinString(g.profileId)}", ${Boolean(g.isOther)})`
     )
+    .join(',\n');
+
+  const sitesKotlinBlock = sites
+    .map((s, i) => {
+      const grpId = s.groupId || groups.find((g) => g.isOther)?.id || 'grp-other';
+      const profId = s.profileId || 'default';
+      const profLabel = s.profileLabel || '';
+      return `                QuickSite("${i + 1}", "${escapeKotlinString(s.name)}", "${escapeKotlinString(s.url)}", "${escapeKotlinString(profId)}", "${escapeKotlinString(profLabel)}", "${escapeKotlinString(grpId)}")`;
+    })
     .join(',\n');
 
   const workflowYaml = workflowRaw
@@ -97,8 +108,12 @@ export function generateAndroidProjectFiles(
       `prefs.getBoolean("desktop_mode", ${config.desktopModeDefault})`
     )
     .replace(
+      /val defaultGroups = mutableListOf\([\s\S]*?\n            \)/,
+      `val defaultGroups = mutableListOf(\n${groupsKotlinBlock || '                AccountGroup("grp-other", "Other", "#F59E0B", "default", true)'}\n            )`
+    )
+    .replace(
       /val defaults = mutableListOf\([\s\S]*?\n            \)/,
-      `val defaults = mutableListOf(\n${sitesKotlinBlock || '                QuickSite("1", "Google", "https://www.google.com")'}\n            )`
+      `val defaults = mutableListOf(\n${sitesKotlinBlock || '                QuickSite("1", "Google", "https://www.google.com", "default", "", "grp-other")'}\n            )`
     );
 
   const readmeMd = `# ${appName} — Android APK Project
@@ -299,6 +314,13 @@ Package ID: \`${pkg}\`
       content: icNavPlusRaw,
     },
     {
+      path: 'android-project/app/src/main/res/drawable/ic_nav_settings.xml',
+      language: 'xml',
+      label: 'ic_nav_settings.xml',
+      summary: 'Minimalist Settings gear icon for the Home-only Spaces & Apps manager.',
+      content: icNavSettingsRaw,
+    },
+    {
       path: 'android-project/settings.gradle.kts',
       language: 'gradle',
       label: 'settings.gradle.kts',
@@ -338,9 +360,10 @@ Package ID: \`${pkg}\`
 
 export async function downloadAndroidProjectZip(
   config: BrowserConfig,
-  sites: QuickSite[]
+  sites: QuickSite[],
+  groups: AccountGroup[] = DEFAULT_ACCOUNT_GROUPS
 ): Promise<string> {
-  const files = generateAndroidProjectFiles(config, sites);
+  const files = generateAndroidProjectFiles(config, sites, groups);
   const zip = new JSZip();
   for (const file of files) {
     zip.file(file.path, file.content);

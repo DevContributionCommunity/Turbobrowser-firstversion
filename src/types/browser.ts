@@ -4,6 +4,16 @@ export type SearchEngineId = 'google' | 'duckduckgo' | 'bing';
 
 export type StudioView = 'browser' | 'sites' | 'studio' | 'guide';
 
+export interface AccountGroup {
+  id: string;
+  name: string;
+  emailHint?: string;
+  color: string;
+  profileId: string;
+  isOther?: boolean;
+  createdAt: number;
+}
+
 export interface QuickSite {
   id: string;
   name: string;
@@ -13,6 +23,7 @@ export interface QuickSite {
   createdAt: number;
   profileId?: string;
   profileLabel?: string;
+  groupId?: string;
 }
 
 export interface BookmarkItem {

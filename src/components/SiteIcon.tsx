@@ -81,6 +81,67 @@ export function SiteIcon({ name, url, fallbackColor, className = 'h-13 w-13 roun
     );
   }
 
+  if (key.includes('vercel')) {
+    return (
+      <div className={`flex items-center justify-center bg-[#090D16] text-white shadow-sm ring-1 ring-white/15 ${className}`}>
+        <svg viewBox="0 0 24 24" className="h-5 w-5 fill-current" aria-hidden="true">
+          <path d="M12 3l10 18H2L12 3z" />
+        </svg>
+      </div>
+    );
+  }
+
+  if (key.includes('render')) {
+    return (
+      <div className={`flex items-center justify-center bg-[#0E1320] text-white shadow-sm ring-1 ring-white/15 ${className}`}>
+        <svg viewBox="0 0 24 24" className="h-5 w-5 fill-current" aria-hidden="true">
+          <path d="M18.2 3c-2.6 0-4.8 1.9-5.2 4.4-.5 2.7-2.8 4.6-5.5 4.6H5v9h6v-3.5c0-1.9 1.5-3.5 3.4-3.5h3.8c3 0 5.3-2.5 5.3-5.5S21.2 3 18.2 3z" />
+        </svg>
+      </div>
+    );
+  }
+
+  if (key.includes('netlify')) {
+    return (
+      <div className={`flex items-center justify-center bg-[#061822] text-[#00D1C1] shadow-sm ring-1 ring-[#00D1C1]/30 ${className}`}>
+        <svg viewBox="0 0 24 24" className="h-5.5 w-5.5 fill-none stroke-current" strokeWidth="2" aria-hidden="true">
+          <path d="M12 2l10 10-10 10L2 12 12 2z" />
+          <path d="M7 12h10M12 7v10" />
+        </svg>
+      </div>
+    );
+  }
+
+  if (key.includes('discord')) {
+    return (
+      <div className={`flex items-center justify-center bg-[#5865F2] text-white shadow-sm ${className}`}>
+        <svg viewBox="0 0 24 24" className="h-5.5 w-5.5 fill-current" aria-hidden="true">
+          <path d="M20.3 4.4A19.8 19.8 0 0 0 15.4 3l-.6 1.2a18.2 18.2 0 0 0-5.6 0L8.6 3a19.7 19.7 0 0 0-4.9 1.5C.6 9.1-.2 13.7.2 18.2a20 20 0 0 0 6 3l1.3-2.1a13 13 0 0 1-2-.9l.5-.4a14 14 0 0 0 12 0l.5.4c-.6.4-1.3.7-2 .9l1.3 2.1a20 20 0 0 0 6-3c.5-5.2-.8-9.7-3.5-13.8zM8.7 15.5c-1.2 0-2.1-1.1-2.1-2.4s.9-2.4 2.1-2.4 2.1 1.1 2.1 2.4-.9 2.4-2.1 2.4zm6.6 0c-1.2 0-2.1-1.1-2.1-2.4s.9-2.4 2.1-2.4 2.1 1.1 2.1 2.4-.9 2.4-2.1 2.4z" />
+        </svg>
+      </div>
+    );
+  }
+
+  if (key.includes('telegram')) {
+    return (
+      <div className={`flex items-center justify-center bg-[#26A5E4] text-white shadow-sm ${className}`}>
+        <svg viewBox="0 0 24 24" className="h-5.5 w-5.5 fill-current" aria-hidden="true">
+          <path d="M21.9 4.3c.2-.9-.6-1.6-1.5-1.3L2.8 9.8c-.9.3-.8 1.6.1 1.9l4.5 1.4 1.7 5.3c.2.7 1.1.9 1.6.4l2.5-2.5 4.7 3.4c.7.5 1.7.1 1.9-.7l2.1-14.7zM8.7 12.6l9.6-6-7.6 7.4-.3 3.2-1.7-4.6z" />
+        </svg>
+      </div>
+    );
+  }
+
+  if (key.includes('whatsapp')) {
+    return (
+      <div className={`flex items-center justify-center bg-[#25D366] text-white shadow-sm ${className}`}>
+        <svg viewBox="0 0 24 24" className="h-5.5 w-5.5 fill-current" aria-hidden="true">
+          <path d="M12 2a10 10 0 0 0-8.6 15L2 22l5.2-1.4A10 10 0 1 0 12 2zm5.5 14.1c-.2.6-1.3 1.2-1.8 1.2-.5.1-1 .2-3-.6-2.4-.9-3.9-3.4-4-3.6-.1-.2-1-1.3-1-2.5s.6-1.8.8-2c.2-.2.5-.3.7-.3h.5c.2 0 .4 0 .6.4.2.5.7 1.7.8 1.8.1.1.1.3 0 .5l-.4.5c-.1.1-.2.3-.1.5.2.3.7 1.1 1.4 1.8 1 .9 1.8 1.2 2.1 1.3.2.1.4.1.5-.1l.6-.7c.2-.2.4-.2.6-.1.2.1 1.4.7 1.6.8.2.1.4.2.4.3.1.1.1.6-.1 1.2z" />
+        </svg>
+      </div>
+    );
+  }
+
   if (key.includes('cricbuzz')) {
     return (
       <div className={`flex items-center justify-center bg-[#009270] text-white font-display text-sm font-extrabold shadow-sm ${className}`}>

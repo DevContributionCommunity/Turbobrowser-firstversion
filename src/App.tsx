@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Code2, Globe, LayoutGrid } from 'lucide-react';
 import type {
+  AccountGroup,
   BookmarkItem,
   BrowserConfig,
   BrowserTab,
@@ -10,9 +11,11 @@ import type {
   StudioView,
 } from './types/browser';
 import {
+  DEFAULT_ACCOUNT_GROUPS,
   DEFAULT_CONFIG,
   DEFAULT_QUICK_SITES,
   deriveTitleFromUrl,
+  GROUP_COLOR_SWATCHES,
   makeId,
   normalizeUrlInput,
   resolveInputToUrl,
@@ -26,7 +29,8 @@ import { GithubGuidePanel } from './components/GithubGuidePanel';
 
 const STORAGE_KEYS = {
   config: 'turbobrowser.config.v1',
-  sites: 'turbobrowser.sites.v1',
+  groups: 'turbobrowser.groups.v2',
+  sites: 'turbobrowser.sites.v2',
   bookmarks: 'turbobrowser.bookmarks.v1',
   history: 'turbobrowser.history.v1',
   theme: 'turbobrowser.theme.v1',
@@ -92,6 +96,25 @@ export default function App() {
     ...DEFAULT_CONFIG,
     ...readStorage<Partial<BrowserConfig>>(STORAGE_KEYS.config, {}),
   }));
+  const [accountGroups, setAccountGroups] = useState<AccountGroup[]>(() => {
+    const stored = readStorage<AccountGroup[]>(STORAGE_KEYS.groups, DEFAULT_ACCOUNT_GROUPS);
+    if (!stored || stored.length === 0) return DEFAULT_ACCOUNT_GROUPS;
+    const hasOther = stored.some((g) => g.isOther || g.id === 'grp-other');
+    return hasOther
+      ? stored
+      : [
+          ...stored,
+          {
+            id: 'grp-other',
+            name: 'Other',
+            emailHint: 'General apps',
+            color: '#F59E0B',
+            profileId: 'default',
+            isOther: true,
+            createdAt: Date.now(),
+          },
+        ];
+  });
   const [quickSites, setQuickSites] = useState<QuickSite[]>(() =>
     readStorage<QuickSite[]>(STORAGE_KEYS.sites, DEFAULT_QUICK_SITES)
   );
@@ -133,6 +156,10 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.config, JSON.stringify(config));
   }, [config]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.groups, JSON.stringify(accountGroups));
+  }, [accountGroups]);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.sites, JSON.stringify(quickSites));
@@ -421,21 +448,75 @@ export default function App() {
     showToast('Bookmark removed');
   };
 
+  const handleAddGroup = (name: string, color: string, emailHint = '') => {
+    const cleanName = name.trim();
+    if (!cleanName) return;
+    const id = makeId('grp');
+    const profileId = `acct_${Date.now()}`;
+    const newGroup: AccountGroup = {
+      id,
+      name: cleanName,
+      emailHint: emailHint.trim() || 'Isolated account',
+      color: color || GROUP_COLOR_SWATCHES[0].value,
+      profileId,
+      createdAt: Date.now(),
+    };
+    setAccountGroups((prev) => {
+      const otherIdx = prev.findIndex((g) => g.isOther || g.id === 'grp-other');
+      if (otherIdx === -1) return [...prev, newGroup];
+      return [...prev.slice(0, otherIdx), newGroup, ...prev.slice(otherIdx)];
+    });
+    showToast(`Added "${cleanName}" space`);
+  };
+
+  const handleUpdateGroup = (id: string, patch: Partial<Pick<AccountGroup, 'name' | 'color' | 'emailHint'>>) => {
+    setAccountGroups((prev) =>
+      prev.map((g) => (g.id === id ? { ...g, ...patch } : g))
+    );
+    if (patch.name) {
+      setQuickSites((prev) =>
+        prev.map((s) => (s.groupId === id ? { ...s, profileLabel: patch.name } : s))
+      );
+    }
+    showToast('Space updated');
+  };
+
+  const handleDeleteGroup = (id: string) => {
+    const target = accountGroups.find((g) => g.id === id);
+    if (!target || target.isOther || id === 'grp-other') {
+      showToast('"Other" group cannot be removed');
+      return;
+    }
+    setAccountGroups((prev) => prev.filter((g) => g.id !== id));
+    setQuickSites((prev) => prev.filter((s) => s.groupId !== id));
+    showToast(`Deleted "${target.name}"`);
+  };
+
   const handleAddSite = (
     name: string,
     rawUrl: string,
     category: Exclude<SiteCategory, 'All'> = 'Tools',
     accent = config.accentColor,
     separateAccount = false,
-    customAccountLabel = ''
+    customAccountLabel = '',
+    groupId?: string
   ) => {
     const normalized = normalizeUrlInput(rawUrl);
     if (!normalized) return;
-    const profileId = separateAccount ? `acct_${Date.now()}` : 'default';
+    const otherGroup = accountGroups.find((g) => g.isOther || g.id === 'grp-other') ?? accountGroups[accountGroups.length - 1];
+    const targetGroup = groupId
+      ? accountGroups.find((g) => g.id === groupId) ?? otherGroup
+      : otherGroup;
+    const profileId = separateAccount
+      ? `acct_${Date.now()}`
+      : targetGroup?.profileId || 'default';
     const profileLabel = separateAccount
       ? customAccountLabel.trim() || nextAccountLabel()
-      : '';
+      : targetGroup && !targetGroup.isOther
+        ? targetGroup.name
+        : '';
     setQuickSites((prev) => [
+      ...prev,
       {
         id: makeId('site'),
         name,
@@ -443,16 +524,40 @@ export default function App() {
         category,
         accent,
         createdAt: Date.now(),
+        groupId: targetGroup?.id || 'grp-other',
         profileId,
         profileLabel,
       },
-      ...prev,
     ]);
     showToast(
-      separateAccount
-        ? `Added "${name}" (${profileLabel}) with separate account login`
-        : `Added "${name}" to Speed Dial & APK config`
+      targetGroup
+        ? `Added "${name}" to ${targetGroup.name}`
+        : `Added "${name}" to Speed Dial`
     );
+  };
+
+  const handleUpdateSite = (
+    id: string,
+    patch: { name?: string; url?: string; groupId?: string }
+  ) => {
+    setQuickSites((prev) =>
+      prev.map((s) => {
+        if (s.id !== id) return s;
+        const nextGroup = patch.groupId
+          ? accountGroups.find((g) => g.id === patch.groupId)
+          : accountGroups.find((g) => g.id === s.groupId);
+        const normalizedUrl = patch.url ? normalizeUrlInput(patch.url) : s.url;
+        return {
+          ...s,
+          name: patch.name !== undefined ? patch.name.trim() || s.name : s.name,
+          url: normalizedUrl || s.url,
+          groupId: nextGroup?.id ?? s.groupId,
+          profileId: nextGroup ? nextGroup.profileId : s.profileId,
+          profileLabel: nextGroup && !nextGroup.isOther ? nextGroup.name : '',
+        };
+      })
+    );
+    showToast('App updated');
   };
 
   const handleRemoveSite = (id: string) => {
@@ -476,7 +581,7 @@ export default function App() {
   const handleDownloadZip = async () => {
     setIsExporting(true);
     try {
-      const filename = await downloadAndroidProjectZip(config, quickSites);
+      const filename = await downloadAndroidProjectZip(config, quickSites, accountGroups);
       showToast(`Downloaded ${filename}`);
     } catch {
       showToast('ZIP export failed — please try again');
@@ -489,13 +594,17 @@ export default function App() {
     activeView === 'sites' ? (
       <QuickSitesManager
         sites={quickSites}
+        groups={accountGroups}
         accentColor={config.accentColor}
-        onAddSite={handleAddSite}
+        onAddSite={(name, url, category, accent, groupId) =>
+          handleAddSite(name, url, category, accent, false, '', groupId)
+        }
         onRemoveSite={handleRemoveSite}
         onOpenSite={(url) => handleNavigate(url)}
         onResetDefaults={() => {
+          setAccountGroups(DEFAULT_ACCOUNT_GROUPS);
           setQuickSites(DEFAULT_QUICK_SITES);
-          showToast('Default websites restored');
+          showToast('Default spaces and websites restored');
         }}
       />
     ) : activeView === 'studio' ? (
@@ -644,6 +753,7 @@ export default function App() {
               config={config}
               tabs={tabs}
               activeTab={activeTab}
+              accountGroups={accountGroups}
               quickSites={quickSites}
               bookmarks={bookmarks}
               history={history}
@@ -686,9 +796,14 @@ export default function App() {
                 const label = nextAccountLabel();
                 handleCreateTab('', false, undefined, `acct_${Date.now()}`, label);
               }}
-              onQuickAddSite={(name, url, separateAccount, accountLabel) =>
-                handleAddSite(name, url, 'Tools', config.accentColor, separateAccount, accountLabel)
+              onQuickAddSite={(name, url, separateAccount, accountLabel, groupId) =>
+                handleAddSite(name, url, 'Tools', config.accentColor, separateAccount, accountLabel, groupId)
               }
+              onUpdateSite={handleUpdateSite}
+              onRemoveSite={handleRemoveSite}
+              onAddGroup={handleAddGroup}
+              onUpdateGroup={handleUpdateGroup}
+              onDeleteGroup={handleDeleteGroup}
               appLockEnabled={appLock.enabled && Boolean(appLock.hash)}
               onSaveAppLockPattern={handleSaveAppLockPattern}
               onVerifyAppLockPattern={handleVerifyAppLockPattern}

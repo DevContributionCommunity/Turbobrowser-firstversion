@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Bookmark,
+  Check,
   ChevronRight,
   Clock,
   ExternalLink,
@@ -13,9 +14,11 @@ import {
   Lock,
   Monitor,
   MoreHorizontal,
+  Pencil,
   Plus,
   RotateCw,
   Search,
+  Settings,
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -26,6 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AccountGroup,
   BookmarkItem,
   BrowserConfig,
   BrowserTab,
@@ -36,6 +40,7 @@ import {
   deriveTitleFromUrl,
   formatShortTime,
   getDisplayHost,
+  GROUP_COLOR_SWATCHES,
   SEARCH_ENGINES,
 } from '../lib/browserUtils';
 import { SiteIcon } from './SiteIcon';
@@ -47,6 +52,7 @@ interface MobileBrowserFrameProps {
   config: BrowserConfig;
   tabs: BrowserTab[];
   activeTab: BrowserTab;
+  accountGroups: AccountGroup[];
   quickSites: QuickSite[];
   bookmarks: BookmarkItem[];
   history: HistoryItem[];
@@ -68,7 +74,18 @@ interface MobileBrowserFrameProps {
   onToggleAdBlock: () => void;
   onTogglePopupBlock: () => void;
   onToggleBackgroundPlay: () => void;
-  onQuickAddSite: (name: string, url: string, separateAccount?: boolean, accountLabel?: string) => void;
+  onQuickAddSite: (
+    name: string,
+    url: string,
+    separateAccount?: boolean,
+    accountLabel?: string,
+    groupId?: string
+  ) => void;
+  onUpdateSite: (id: string, patch: { name?: string; url?: string; groupId?: string }) => void;
+  onRemoveSite: (id: string) => void;
+  onAddGroup: (name: string, color: string, emailHint?: string) => void;
+  onUpdateGroup: (id: string, patch: Partial<Pick<AccountGroup, 'name' | 'color' | 'emailHint'>>) => void;
+  onDeleteGroup: (id: string) => void;
   appLockEnabled: boolean;
   onSaveAppLockPattern: (pattern: number[]) => Promise<void>;
   onVerifyAppLockPattern: (pattern: number[]) => Promise<boolean>;
@@ -99,12 +116,22 @@ function getProfileColor(profileId = 'default'): string {
   return palette[Math.abs(hash) % palette.length];
 }
 
-type OverlaySheet = 'none' | 'tabs' | 'menu' | 'bookmarks' | 'history' | 'addSite' | 'appLockMenu' | 'extAppLock';
+type OverlaySheet =
+  | 'none'
+  | 'tabs'
+  | 'menu'
+  | 'bookmarks'
+  | 'history'
+  | 'addSite'
+  | 'manageHome'
+  | 'appLockMenu'
+  | 'extAppLock';
 
 export function MobileBrowserFrame({
   config,
   tabs,
   activeTab,
+  accountGroups,
   quickSites,
   bookmarks,
   history,
@@ -127,6 +154,11 @@ export function MobileBrowserFrame({
   onTogglePopupBlock,
   onToggleBackgroundPlay,
   onQuickAddSite,
+  onUpdateSite,
+  onRemoveSite,
+  onAddGroup,
+  onUpdateGroup,
+  onDeleteGroup,
   appLockEnabled,
   onSaveAppLockPattern,
   onVerifyAppLockPattern,
@@ -148,8 +180,19 @@ export function MobileBrowserFrame({
   const [historyFilter, setHistoryFilter] = useState('');
   const [newSiteName, setNewSiteName] = useState('');
   const [newSiteUrl, setNewSiteUrl] = useState('');
+  const [newSiteGroupId, setNewSiteGroupId] = useState<string>('');
   const [newSiteSeparate, setNewSiteSeparate] = useState(false);
   const [newSiteAccountLabel, setNewSiteAccountLabel] = useState('');
+  const [manageTab, setManageTab] = useState<'groups' | 'apps'>('groups');
+  const [newGroupName, setNewGroupName] = useState('');
+  const [newGroupColor, setNewGroupColor] = useState(GROUP_COLOR_SWATCHES[0].value);
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [editGroupName, setEditGroupName] = useState('');
+  const [editGroupColor, setEditGroupColor] = useState(GROUP_COLOR_SWATCHES[0].value);
+  const [editingSiteId, setEditingSiteId] = useState<string | null>(null);
+  const [editSiteName, setEditSiteName] = useState('');
+  const [editSiteUrl, setEditSiteUrl] = useState('');
+  const [editSiteGroupId, setEditSiteGroupId] = useState('');
   const [logoFailed, setLogoFailed] = useState(false);
   const [isHoldingTabs, setIsHoldingTabs] = useState(false);
   const [showHoldIndicator, setShowHoldIndicator] = useState(false);
@@ -344,6 +387,15 @@ export function MobileBrowserFrame({
     setIsEditingAddress(false);
   };
 
+  const openAddSiteForGroup = (groupId: string) => {
+    setNewSiteName('');
+    setNewSiteUrl('');
+    setNewSiteGroupId(groupId);
+    setNewSiteSeparate(false);
+    setNewSiteAccountLabel('');
+    setSheet('addSite');
+  };
+
   const handleQuickAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newSiteName.trim() || !newSiteUrl.trim()) return;
@@ -351,13 +403,23 @@ export function MobileBrowserFrame({
       newSiteName.trim(),
       newSiteUrl.trim(),
       newSiteSeparate,
-      newSiteAccountLabel.trim()
+      newSiteAccountLabel.trim(),
+      newSiteGroupId || accountGroups[0]?.id
     );
     setNewSiteName('');
     setNewSiteUrl('');
     setNewSiteSeparate(false);
     setNewSiteAccountLabel('');
     setSheet('none');
+  };
+
+  const handleAddGroupSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newGroupName.trim()) return;
+    onAddGroup(newGroupName.trim(), newGroupColor);
+    setNewGroupName('');
+    const nextIdx = (GROUP_COLOR_SWATCHES.findIndex((s) => s.value === newGroupColor) + 1) % GROUP_COLOR_SWATCHES.length;
+    setNewGroupColor(GROUP_COLOR_SWATCHES[nextIdx].value);
   };
 
   const handlePatternComplete = async (pattern: number[]): Promise<'ok' | 'next' | 'error'> => {
@@ -461,14 +523,36 @@ export function MobileBrowserFrame({
         </div>
 
         {/* Immersive Main Viewport */}
-        <div className="relative flex-1 overflow-y-auto px-5 pb-4 pt-3">
+        <div className="relative flex-1 overflow-y-auto px-3.5 pb-4 pt-2 no-scrollbar">
           {!hasUrl ? (
-            /* Fresh Modern Minimal Home */
-            <div className="flex h-full flex-col justify-between gap-6">
-              <div className="space-y-6">
-                {/* Centered Clean Brand Hero */}
-                <div className="flex flex-col items-center pt-5 text-center">
-                  <div className="h-14 w-14 overflow-hidden rounded-2xl shadow-lg shadow-blue-950/25">
+            /* Grouped Account Spaces Home Screen (Horizontal scrollable rows + trailing + Add + Home-only tiny settings icon) */
+            <div className="relative flex min-h-full flex-col justify-between gap-4">
+              {/* Soft Ambient Wave Glow behind Header */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -left-8 -right-8 -top-6 h-36 rounded-b-[45%] bg-gradient-to-br from-cyan-500/20 via-indigo-500/15 to-fuchsia-500/20 blur-2xl"
+              />
+
+              <div className="relative space-y-4">
+                {/* Tiny Subtle Settings Gear Icon — Home Screen ONLY (auto-hides when any website/app opens) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setManageTab('groups');
+                    setEditingGroupId(null);
+                    setEditingSiteId(null);
+                    setSheet('manageHome');
+                  }}
+                  aria-label="Manage spaces and apps"
+                  title="Manage spaces & apps"
+                  className="absolute right-0.5 top-0 z-10 flex h-7 w-7 items-center justify-center rounded-full border border-slate-300/60 bg-white/75 text-slate-500 backdrop-blur-sm transition-colors hover:border-slate-400 hover:text-slate-900 dark:border-white/15 dark:bg-[#131A26]/80 dark:text-slate-400 dark:hover:border-white/30 dark:hover:text-white"
+                >
+                  <Settings className="h-3.5 w-3.5" />
+                </button>
+
+                {/* Compact Centered Brand Hero */}
+                <div className="flex flex-col items-center pt-1.5 text-center">
+                  <div className="h-11 w-11 overflow-hidden rounded-2xl shadow-lg shadow-cyan-950/30 ring-1 ring-white/15">
                     {!logoFailed ? (
                       <img
                         src={LOGO_SRC}
@@ -479,98 +563,136 @@ export function MobileBrowserFrame({
                       />
                     ) : (
                       <div
-                        className="flex h-full w-full items-center justify-center font-display text-2xl font-bold text-white"
+                        className="flex h-full w-full items-center justify-center font-display text-lg font-bold text-white"
                         style={accentBgStyle}
                       >
                         {(config.appName.trim()[0] || 'T').toUpperCase()}
                       </div>
                     )}
                   </div>
-                  <h2 className="mt-3 font-display text-2xl font-bold leading-tight tracking-tight text-slate-900 dark:text-white">
+                  <h2 className="mt-1.5 font-display text-xl font-bold leading-tight tracking-tight text-slate-900 dark:text-white">
                     {config.appName.trim() || 'TurboBrowser'}
                   </h2>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  <p className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
                     {activeTab.isIncognito ? 'Private session · No history' : 'Fast · Private · Ad-Free'}
                   </p>
                 </div>
 
-                {/* Spacious 4-Col Speed Dial Squircle Grid + Add Tile */}
-                <div>
-                  <div className="mb-3 px-1 text-[11px] font-semibold tracking-wide text-slate-500 dark:text-slate-400">
-                    Quick Access
-                  </div>
-                  <div className="grid grid-cols-4 gap-x-2.5 gap-y-4">
-                    {quickSites.slice(0, 11).map((site) => {
-                      const isSeparate = Boolean(site.profileId && site.profileId !== 'default');
-                      return (
-                        <button
-                          key={site.id}
-                          type="button"
-                          onClick={() => onOpenQuickSite(site)}
-                          className="group flex flex-col items-center gap-1.5 rounded-2xl p-1 transition-transform active:scale-95"
-                        >
-                          <div className="relative">
-                            <SiteIcon
-                              name={site.name}
-                              url={site.url}
-                              fallbackColor={site.accent}
-                              className="h-13 w-13 rounded-[18px] transition-transform group-hover:-translate-y-0.5"
+                {/* Folder-Tab Neon Grouped Account Rows (No per-row edit icon, single horizontal scroll row + always 1 empty + Add icon) */}
+                <div className="space-y-3.5 pt-1">
+                  {accountGroups.map((group) => {
+                    const otherGroup = accountGroups.find((g) => g.isOther || g.id === 'grp-other');
+                    const groupSites = quickSites.filter((s) => {
+                      if (s.groupId === group.id) return true;
+                      if (!s.groupId && otherGroup && group.id === otherGroup.id) return true;
+                      return false;
+                    });
+                    return (
+                      <div key={group.id} className="relative">
+                        {/* Folder Tab Header Pill on Top-Left (Clean unboxed name inside glowing folder ear) */}
+                        <div className="flex items-end">
+                          <div
+                            style={{
+                              borderColor: `${group.color}CC`,
+                              boxShadow: `0 -2px 12px ${group.color}33`,
+                            }}
+                            className="relative z-10 -mb-[1px] inline-flex max-w-[68%] items-center rounded-t-[13px] border border-b-0 bg-[#111827] px-3.5 py-1 text-white dark:bg-[#0D1320]"
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="mr-1.5 h-2 w-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: group.color }}
                             />
-                            {isSeparate && (
-                              <span
-                                style={{ backgroundColor: getProfileColor(site.profileId) }}
-                                className="absolute -right-1 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full border border-[#0B0F17] px-1 text-[8.5px] font-bold leading-none text-white shadow-sm"
-                              >
-                                {(site.profileLabel || 'A2').slice(0, 2).toUpperCase()}
-                              </span>
-                            )}
+                            <span className="truncate text-[12px] font-semibold tracking-tight text-white">
+                              {group.name}
+                            </span>
                           </div>
-                          <span className="w-full truncate text-center text-[11px] font-medium text-slate-700 dark:text-slate-300">
-                            {site.name}
-                          </span>
-                        </button>
-                      );
-                    })}
-                    <button
-                      type="button"
-                      onClick={() => setSheet('addSite')}
-                      className="group flex flex-col items-center gap-1.5 rounded-2xl p-1 transition-transform active:scale-95"
-                    >
-                      <div className="flex h-13 w-13 items-center justify-center rounded-[18px] border border-dashed border-slate-300 bg-slate-100 text-slate-500 transition-colors group-hover:border-slate-400 dark:border-slate-700 dark:bg-[#131A26] dark:text-slate-400">
-                        <Plus className="h-5 w-5" />
+                        </div>
+
+                        {/* Glowing Card Shell with Single Horizontal Scroll Row */}
+                        <div
+                          style={{
+                            borderColor: `${group.color}CC`,
+                            boxShadow: `0 0 18px ${group.color}29, inset 0 1px 0 ${group.color}33`,
+                          }}
+                          className="relative overflow-hidden rounded-b-[18px] rounded-tr-[18px] border bg-[#0E1523]/95 px-2.5 py-2.5"
+                        >
+                          <div className="no-scrollbar flex flex-nowrap items-start gap-2 overflow-x-auto pb-0.5">
+                            {groupSites.map((site) => (
+                              <button
+                                key={site.id}
+                                type="button"
+                                onClick={() => onOpenQuickSite(site)}
+                                className="group flex w-[60px] shrink-0 flex-col items-center gap-1 rounded-xl p-0.5 transition-transform active:scale-95"
+                              >
+                                <div
+                                  className="rounded-[15px] p-[1.5px]"
+                                  style={{
+                                    background: `linear-gradient(135deg, ${group.color}66, rgba(255,255,255,0.12))`,
+                                  }}
+                                >
+                                  <SiteIcon
+                                    name={site.name}
+                                    url={site.url}
+                                    fallbackColor={site.accent}
+                                    className="h-[48px] w-[48px] rounded-[13.5px] transition-transform group-hover:-translate-y-0.5"
+                                  />
+                                </div>
+                                <span className="w-full truncate text-center text-[10px] font-medium text-slate-200">
+                                  {site.name}
+                                </span>
+                              </button>
+                            ))}
+
+                            {/* Always ONE Empty Dashed + Add Icon at End of Every Row */}
+                            <button
+                              type="button"
+                              onClick={() => openAddSiteForGroup(group.id)}
+                              aria-label={`Add app to ${group.name}`}
+                              className="group flex w-[60px] shrink-0 flex-col items-center gap-1 rounded-xl p-0.5 transition-transform active:scale-95"
+                            >
+                              <div
+                                style={{ borderColor: `${group.color}80` }}
+                                className="flex h-[51px] w-[51px] items-center justify-center rounded-[15px] border border-dashed bg-white/[0.04] text-slate-300 transition-colors group-hover:bg-white/[0.09] group-hover:text-white"
+                              >
+                                <Plus className="h-5 w-5" />
+                              </div>
+                              <span className="w-full truncate text-center text-[10px] font-medium text-slate-400">
+                                Add
+                              </span>
+                            </button>
+                          </div>
+                        </div>
                       </div>
-                      <span className="w-full truncate text-center text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        Add
-                      </span>
-                    </button>
-                  </div>
+                    );
+                  })}
                 </div>
 
                 {/* Recent Activity / Bookmarks Strip */}
                 {(bookmarks.length > 0 || history.length > 0) && (
                   <div className="space-y-2 pt-1">
-                    <div className="text-[11px] font-semibold tracking-wide text-slate-500 dark:text-slate-400">
+                    <div className="px-1 text-[11px] font-semibold tracking-wide text-slate-500 dark:text-slate-400">
                       {bookmarks.length > 0 ? 'Pinned Bookmarks' : 'Recently Visited'}
                     </div>
                     <div className="space-y-1.5">
-                      {(bookmarks.length > 0 ? bookmarks : history).slice(0, 3).map((item) => (
+                      {(bookmarks.length > 0 ? bookmarks : history).slice(0, 2).map((item) => (
                         <button
                           key={item.id}
                           type="button"
                           onClick={() => onNavigate(item.url)}
-                          className="flex min-h-[48px] w-full items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white px-3 text-left transition-colors hover:bg-slate-50 dark:border-slate-800/80 dark:bg-[#131A26] dark:hover:bg-[#1B2434]"
+                          className="flex min-h-[46px] w-full items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white px-3 text-left transition-colors hover:bg-slate-50 dark:border-slate-800/80 dark:bg-[#131A26] dark:hover:bg-[#1B2434]"
                         >
                           <SiteIcon
                             name={item.title}
                             url={item.url}
                             fallbackColor={config.accentColor}
-                            className="h-8 w-8 shrink-0 rounded-xl [&>svg]:h-4 [&>svg]:w-4 [&>span]:text-sm"
+                            className="h-7.5 w-7.5 shrink-0 rounded-xl [&>svg]:h-4 [&>svg]:w-4 [&>span]:text-sm"
                           />
                           <div className="min-w-0 flex-1 pr-1">
                             <div className="truncate text-xs font-semibold text-slate-900 dark:text-white">
                               {item.title}
                             </div>
-                            <div className="truncate font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
+                            <div className="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
                               {getDisplayHost(item.url)}
                             </div>
                           </div>
@@ -582,8 +704,8 @@ export function MobileBrowserFrame({
                 )}
               </div>
 
-              {/* Quiet Shield & Gesture Summary */}
-              <div className="flex items-center justify-between border-t border-slate-200 pt-3 text-[11px] text-slate-500 dark:border-slate-800/80 dark:text-slate-400">
+              {/* Quiet Shield Summary */}
+              <div className="relative flex items-center justify-between border-t border-slate-200 px-1 pt-2.5 text-[10.5px] text-slate-500 dark:border-slate-800/80 dark:text-slate-400">
                 <span>Shield {config.adBlockEnabled ? 'ON' : 'OFF'}</span>
                 <span aria-hidden="true">·</span>
                 <span>Pop-up {config.popupBlockEnabled ? 'ON' : 'OFF'}</span>
@@ -1255,7 +1377,7 @@ export function MobileBrowserFrame({
                 <form onSubmit={handleQuickAddSubmit} className="space-y-3">
                   <div className="flex items-center justify-between">
                     <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                      Add Website to Speed Dial
+                      Add App Shortcut
                     </h3>
                     <button
                       type="button"
@@ -1265,12 +1387,24 @@ export function MobileBrowserFrame({
                       Cancel
                     </button>
                   </div>
+                  <select
+                    aria-label="Account group"
+                    value={newSiteGroupId || accountGroups[0]?.id || ''}
+                    onChange={(e) => setNewSiteGroupId(e.target.value)}
+                    className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-900 outline-none dark:border-slate-700 dark:bg-[#1B2434] dark:text-white"
+                  >
+                    {accountGroups.map((grp) => (
+                      <option key={grp.id} value={grp.id}>
+                        {grp.name} {grp.isOther ? '(General)' : '(Own Google login)'}
+                      </option>
+                    ))}
+                  </select>
                   <input
                     type="text"
                     required
                     value={newSiteName}
                     onChange={(e) => setNewSiteName(e.target.value)}
-                    placeholder="Site name (e.g. Cricbuzz)"
+                    placeholder="App name (e.g. Gmail, GitHub)"
                     className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none dark:border-slate-700 dark:bg-[#1B2434] dark:text-white"
                   />
                   <input
@@ -1278,35 +1412,321 @@ export function MobileBrowserFrame({
                     required
                     value={newSiteUrl}
                     onChange={(e) => setNewSiteUrl(e.target.value)}
-                    placeholder="URL (e.g. google.com)"
+                    placeholder="URL (e.g. mail.google.com)"
                     className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 font-mono text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-[#1B2434] dark:text-white"
                   />
-                  <label className="flex cursor-pointer items-center gap-2.5 rounded-xl bg-slate-50 px-3 py-2.5 text-xs font-medium text-slate-700 dark:bg-[#1B2434] dark:text-slate-200">
-                    <input
-                      type="checkbox"
-                      checked={newSiteSeparate}
-                      onChange={(e) => setNewSiteSeparate(e.target.checked)}
-                      className="h-4 w-4 rounded accent-blue-600"
-                    />
-                    <span>Separate account login (own cookies &amp; Gmail)</span>
-                  </label>
-                  {newSiteSeparate && (
-                    <input
-                      type="text"
-                      value={newSiteAccountLabel}
-                      onChange={(e) => setNewSiteAccountLabel(e.target.value)}
-                      placeholder="Account label (optional, e.g. Work, A2)"
-                      className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-[#1B2434] dark:text-white"
-                    />
-                  )}
                   <button
                     type="submit"
                     style={accentBgStyle}
                     className="h-11 w-full rounded-xl text-sm font-semibold text-white"
                   >
-                    Save Shortcut
+                    Add to Space
                   </button>
                 </form>
+              )}
+
+              {sheet === 'manageHome' && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                        Manage Spaces &amp; Apps
+                      </h3>
+                      <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                        Add, edit or delete account tabs &amp; apps
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSheet('none')}
+                      className="rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      Done
+                    </button>
+                  </div>
+
+                  {/* Segmented Tab Switch */}
+                  <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-[#0B0F17]">
+                    <button
+                      type="button"
+                      onClick={() => setManageTab('groups')}
+                      className={`h-8 rounded-lg text-xs font-semibold transition-colors ${
+                        manageTab === 'groups'
+                          ? 'bg-white text-slate-900 shadow-sm dark:bg-[#1B2434] dark:text-white'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      Account Tabs ({accountGroups.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setManageTab('apps')}
+                      className={`h-8 rounded-lg text-xs font-semibold transition-colors ${
+                        manageTab === 'apps'
+                          ? 'bg-white text-slate-900 shadow-sm dark:bg-[#1B2434] dark:text-white'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      Apps ({quickSites.length})
+                    </button>
+                  </div>
+
+                  {manageTab === 'groups' && (
+                    <div className="space-y-3">
+                      <form
+                        onSubmit={handleAddGroupSubmit}
+                        className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#0B0F17]"
+                      >
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={newGroupName}
+                            onChange={(e) => setNewGroupName(e.target.value)}
+                            placeholder="New account / Gmail name"
+                            className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-[#131A26] dark:text-white"
+                          />
+                          <button
+                            type="submit"
+                            style={accentBgStyle}
+                            className="h-9 shrink-0 rounded-lg px-3 text-xs font-semibold text-white"
+                          >
+                            + Add
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {GROUP_COLOR_SWATCHES.map((sw) => (
+                            <button
+                              key={sw.value}
+                              type="button"
+                              aria-label={sw.name}
+                              onClick={() => setNewGroupColor(sw.value)}
+                              style={{ backgroundColor: sw.value }}
+                              className={`h-5 w-5 rounded-full transition-transform ${
+                                newGroupColor === sw.value
+                                  ? 'scale-110 ring-2 ring-slate-900 ring-offset-1 dark:ring-white dark:ring-offset-[#0B0F17]'
+                                  : ''
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      </form>
+
+                      <div className="space-y-2">
+                        {accountGroups.map((grp) => {
+                          const isEditing = editingGroupId === grp.id;
+                          const count = quickSites.filter((s) => s.groupId === grp.id).length;
+                          return (
+                            <div
+                              key={grp.id}
+                              className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-[#1B2434]"
+                            >
+                              {isEditing ? (
+                                <div className="space-y-2">
+                                  <input
+                                    type="text"
+                                    value={editGroupName}
+                                    onChange={(e) => setEditGroupName(e.target.value)}
+                                    className="h-8.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 outline-none dark:border-slate-600 dark:bg-[#0B0F17] dark:text-white"
+                                  />
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-1.5">
+                                      {GROUP_COLOR_SWATCHES.map((sw) => (
+                                        <button
+                                          key={sw.value}
+                                          type="button"
+                                          onClick={() => setEditGroupColor(sw.value)}
+                                          style={{ backgroundColor: sw.value }}
+                                          className={`h-5 w-5 rounded-full ${
+                                            editGroupColor === sw.value ? 'ring-2 ring-white' : ''
+                                          }`}
+                                        />
+                                      ))}
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (editGroupName.trim()) {
+                                          onUpdateGroup(grp.id, {
+                                            name: editGroupName.trim(),
+                                            color: editGroupColor,
+                                          });
+                                        }
+                                        setEditingGroupId(null);
+                                      }}
+                                      className="inline-flex h-7 items-center gap-1 rounded-lg bg-emerald-500 px-2.5 text-[11px] font-semibold text-white"
+                                    >
+                                      <Check className="h-3 w-3" />
+                                      <span>Save</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex min-w-0 items-center gap-2.5">
+                                    <span
+                                      aria-hidden="true"
+                                      className="h-3 w-3 shrink-0 rounded-full"
+                                      style={{ backgroundColor: grp.color }}
+                                    />
+                                    <div className="min-w-0">
+                                      <div className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                                        {grp.name}
+                                      </div>
+                                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                        {count} app{count === 1 ? '' : 's'} ·{' '}
+                                        {grp.isOther ? 'Default' : 'Separate login'}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <div className="flex shrink-0 items-center gap-1">
+                                    <button
+                                      type="button"
+                                      aria-label={`Edit ${grp.name}`}
+                                      onClick={() => {
+                                        setEditingGroupId(grp.id);
+                                        setEditGroupName(grp.name);
+                                        setEditGroupColor(grp.color);
+                                      }}
+                                      className="flex h-7.5 w-7.5 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-700"
+                                    >
+                                      <Pencil className="h-3.5 w-3.5" />
+                                    </button>
+                                    {!grp.isOther && grp.id !== 'grp-other' && (
+                                      <button
+                                        type="button"
+                                        aria-label={`Delete ${grp.name}`}
+                                        onClick={() => onDeleteGroup(grp.id)}
+                                        className="flex h-7.5 w-7.5 items-center justify-center rounded-lg text-slate-400 hover:bg-red-500/15 hover:text-red-500"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {manageTab === 'apps' && (
+                    <div className="space-y-2.5">
+                      <button
+                        type="button"
+                        onClick={() => openAddSiteForGroup(accountGroups[0]?.id || 'grp-other')}
+                        style={accentBgStyle}
+                        className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl text-xs font-semibold text-white"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>Add New App</span>
+                      </button>
+
+                      <div className="space-y-1.5">
+                        {quickSites.map((site) => {
+                          const isEditing = editingSiteId === site.id;
+                          const grp = accountGroups.find((g) => g.id === site.groupId);
+                          return (
+                            <div
+                              key={site.id}
+                              className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-[#1B2434]"
+                            >
+                              {isEditing ? (
+                                <div className="space-y-2">
+                                  <input
+                                    type="text"
+                                    value={editSiteName}
+                                    onChange={(e) => setEditSiteName(e.target.value)}
+                                    placeholder="App name"
+                                    className="h-8.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 outline-none dark:border-slate-600 dark:bg-[#0B0F17] dark:text-white"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={editSiteUrl}
+                                    onChange={(e) => setEditSiteUrl(e.target.value)}
+                                    placeholder="URL"
+                                    className="h-8.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 font-mono text-[11px] text-slate-900 outline-none dark:border-slate-600 dark:bg-[#0B0F17] dark:text-white"
+                                  />
+                                  <div className="flex items-center gap-2">
+                                    <select
+                                      value={editSiteGroupId}
+                                      onChange={(e) => setEditSiteGroupId(e.target.value)}
+                                      className="h-8 flex-1 rounded-lg border border-slate-300 bg-white px-2 text-[11px] text-slate-900 outline-none dark:border-slate-600 dark:bg-[#0B0F17] dark:text-white"
+                                    >
+                                      {accountGroups.map((g) => (
+                                        <option key={g.id} value={g.id}>
+                                          {g.name}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onUpdateSite(site.id, {
+                                          name: editSiteName,
+                                          url: editSiteUrl,
+                                          groupId: editSiteGroupId,
+                                        });
+                                        setEditingSiteId(null);
+                                      }}
+                                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-500 px-2.5 text-[11px] font-semibold text-white"
+                                    >
+                                      <Check className="h-3 w-3" />
+                                      <span>Save</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex min-w-0 items-center gap-2.5">
+                                    <SiteIcon
+                                      name={site.name}
+                                      url={site.url}
+                                      fallbackColor={site.accent}
+                                      className="h-8 w-8 shrink-0 rounded-lg [&>svg]:h-4 [&>svg]:w-4 [&>span]:text-xs"
+                                    />
+                                    <div className="min-w-0">
+                                      <div className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                                        {site.name}
+                                      </div>
+                                      <div className="truncate text-[10px] text-slate-500 dark:text-slate-400">
+                                        {grp?.name || 'Other'} · {getDisplayHost(site.url)}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <div className="flex shrink-0 items-center gap-1">
+                                    <button
+                                      type="button"
+                                      aria-label={`Edit ${site.name}`}
+                                      onClick={() => {
+                                        setEditingSiteId(site.id);
+                                        setEditSiteName(site.name);
+                                        setEditSiteUrl(site.url);
+                                        setEditSiteGroupId(site.groupId || accountGroups[0]?.id || 'grp-other');
+                                      }}
+                                      className="flex h-7.5 w-7.5 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-700"
+                                    >
+                                      <Pencil className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      aria-label={`Delete ${site.name}`}
+                                      onClick={() => onRemoveSite(site.id)}
+                                      className="flex h-7.5 w-7.5 items-center justify-center rounded-lg text-slate-400 hover:bg-red-500/15 hover:text-red-500"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
 
               {sheet === 'appLockMenu' && (

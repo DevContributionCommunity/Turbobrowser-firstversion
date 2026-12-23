@@ -44,6 +44,11 @@ object FaviconLoader {
             key.contains("flipkart") -> Color.parseColor("#2874F0")
             key.contains("twitter") || key.contains("x.com") -> Color.parseColor("#0F172A")
             key.contains("telegram") -> Color.parseColor("#26A5E4")
+            key.contains("discord") -> Color.parseColor("#5865F2")
+            key.contains("vercel") -> Color.parseColor("#111827")
+            key.contains("render") -> Color.parseColor("#0F172A")
+            key.contains("netlify") -> Color.parseColor("#00A89B")
+            key.contains("aistudio") -> Color.parseColor("#4285F4")
             key.contains("spotify") -> Color.parseColor("#1DB954")
             key.contains("netflix") -> Color.parseColor("#E50914")
             else -> {

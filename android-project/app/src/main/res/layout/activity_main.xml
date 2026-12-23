@@ -35,7 +35,7 @@
                 android:layout_height="match_parent"
                 android:visibility="gone" />
 
-            <!-- Modern Minimal Speed Dial Home Screen -->
+            <!-- Modern Grouped Account Spaces Home Screen -->
             <ScrollView
                 android:id="@+id/homeScreen"
                 android:layout_width="match_parent"
@@ -44,102 +44,113 @@
                 android:overScrollMode="never"
                 android:scrollbars="none">
 
-                <LinearLayout
+                <FrameLayout
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:paddingStart="20dp"
-                    android:paddingTop="56dp"
-                    android:paddingEnd="20dp"
-                    android:paddingBottom="28dp">
+                    android:layout_height="wrap_content">
 
-                    <!-- Centered Clean Brand Hero -->
+                    <!-- Tiny Subtle Settings Gear Icon — Home Screen ONLY (auto-hides when any site opens) -->
+                    <ImageButton
+                        android:id="@+id/btnHomeSettings"
+                        android:layout_width="30dp"
+                        android:layout_height="30dp"
+                        android:layout_gravity="top|end"
+                        android:layout_marginTop="14dp"
+                        android:layout_marginEnd="14dp"
+                        android:alpha="0.72"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="Manage spaces and apps"
+                        android:padding="7dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_nav_settings"
+                        android:tint="@color/tb_text_secondary" />
+
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:gravity="center"
-                        android:orientation="vertical">
-
-                        <ImageView
-                            android:layout_width="60dp"
-                            android:layout_height="60dp"
-                            android:contentDescription="@string/app_name"
-                            android:src="@drawable/ic_launcher_turbo" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="14dp"
-                            android:letterSpacing="-0.02"
-                            android:text="@string/app_name"
-                            android:textColor="@color/tb_text_primary"
-                            android:textSize="26sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:text="Fast · Private · Ad-Free"
-                            android:textColor="@color/tb_text_secondary"
-                            android:textSize="12.5sp" />
-                    </LinearLayout>
-
-                    <!-- Speed Dial 4-Column Squircle App-Icon Grid -->
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:layout_marginTop="38dp"
-                        android:layout_marginBottom="14dp"
-                        android:text="Quick Access"
-                        android:textColor="@color/tb_text_secondary"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-
-                    <LinearLayout
-                        android:id="@+id/quickSitesContainer"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical" />
-
-                    <!-- Clean Recent / Bookmarks Section (Auto-hidden when empty) -->
-                    <LinearLayout
-                        android:id="@+id/recentSection"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="28dp"
                         android:orientation="vertical"
-                        android:visibility="gone">
+                        android:paddingStart="14dp"
+                        android:paddingTop="24dp"
+                        android:paddingEnd="14dp"
+                        android:paddingBottom="24dp">
 
-                        <TextView
-                            android:id="@+id/recentSectionTitle"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="6dp"
-                            android:layout_marginBottom="10dp"
-                            android:text="Recent"
-                            android:textColor="@color/tb_text_secondary"
-                            android:textSize="12sp"
-                            android:textStyle="bold" />
-
+                        <!-- Compact Centered Brand Hero -->
                         <LinearLayout
-                            android:id="@+id/recentSitesContainer"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:orientation="vertical" />
-                    </LinearLayout>
+                            android:gravity="center"
+                            android:orientation="vertical">
 
-                    <!-- Subtle gesture tip at bottom of Home -->
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="32dp"
-                        android:gravity="center"
-                        android:text="Long-press icon to remove · Hold bottom bar 0.35s for tabs"
-                        android:textColor="#64748B"
-                        android:textSize="11sp" />
-                </LinearLayout>
+                            <ImageView
+                                android:layout_width="48dp"
+                                android:layout_height="48dp"
+                                android:contentDescription="@string/app_name"
+                                android:src="@drawable/ic_launcher_turbo" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:letterSpacing="-0.02"
+                                android:text="@string/app_name"
+                                android:textColor="@color/tb_text_primary"
+                                android:textSize="22sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="Fast · Private · Ad-Free"
+                                android:textColor="@color/tb_text_secondary"
+                                android:textSize="11.5sp" />
+                        </LinearLayout>
+
+                        <!-- Folder-Tab Horizontal Scrollable Account Rows -->
+                        <LinearLayout
+                            android:id="@+id/quickSitesContainer"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="18dp"
+                            android:orientation="vertical" />
+
+                        <!-- Clean Recent / Bookmarks Section (Auto-hidden when empty) -->
+                        <LinearLayout
+                            android:id="@+id/recentSection"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="20dp"
+                            android:orientation="vertical"
+                            android:visibility="gone">
+
+                            <TextView
+                                android:id="@+id/recentSectionTitle"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="6dp"
+                                android:layout_marginBottom="10dp"
+                                android:text="Recent"
+                                android:textColor="@color/tb_text_secondary"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+
+                            <LinearLayout
+                                android:id="@+id/recentSitesContainer"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical" />
+                        </LinearLayout>
+
+                        <!-- Subtle gesture tip at bottom of Home -->
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="22dp"
+                            android:gravity="center"
+                            android:text="Swipe rows left/right · Hold bottom bar 0.35s for tabs"
+                            android:textColor="#64748B"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+                </FrameLayout>
             </ScrollView>
         </FrameLayout>
 
