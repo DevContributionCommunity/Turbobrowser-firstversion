@@ -424,7 +424,7 @@ class MainActivity : AppCompatActivity() {
 
         // Dedicated touch handler for the Search/URL bar:
         // Returns true on ACTION_DOWN so Android's EditText cursor/handle/Paste menu NEVER triggers while holding.
-        // Clean short tap opens the keyboard; Activity.dispatchTouchEvent handles the 0.35s hold everywhere on the dock.
+        // Clean short tap opens the keyboard; Activity.dispatchTouchEvent handles the 0.25s hold everywhere on the dock.
         urlInput.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> true
@@ -489,7 +489,7 @@ class MainActivity : AppCompatActivity() {
     /**
      * Intercepts ALL touches at the Activity level BEFORE any child view sees them.
      * Guarantees that holding ANYWHERE on the bottom nav dock (Menu, Tabs, Search bar, Refresh, Home,
-     * gaps, or outer margins) for 0.35 seconds ALWAYS opens the Recent Tabs switcher — no exceptions.
+     * gaps, or outer margins) for 0.25 seconds ALWAYS opens the Recent Tabs switcher — no exceptions.
      */
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (isLockOverlayOpen) {
@@ -2854,8 +2854,8 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val REQUEST_NOTIFICATIONS = 2001
-        private const val HOLD_OPEN_TABS_MS = 350L
-        private const val HOLD_VISUAL_DELAY_MS = 70L
+        private const val HOLD_OPEN_TABS_MS = 250L
+        private const val HOLD_VISUAL_DELAY_MS = 60L
         private const val KEY_SESSION_UNLOCKED = "session_unlocked"
         private const val DESKTOP_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"

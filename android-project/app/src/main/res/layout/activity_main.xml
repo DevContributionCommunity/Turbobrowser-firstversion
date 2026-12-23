@@ -162,7 +162,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="22dp"
                             android:gravity="center"
-                            android:text="Swipe rows left/right · Hold bottom bar 0.35s for tabs"
+                            android:text="Swipe rows left/right · Hold bottom bar 0.25s for tabs"
                             android:textColor="#64748B"
                             android:textSize="11sp" />
                     </LinearLayout>
@@ -197,7 +197,7 @@
                     android:paddingStart="6dp"
                     android:paddingEnd="6dp">
 
-                    <!-- Tab Count Switcher (Left · Tap OR hold anywhere on dock 0.35s) -->
+                    <!-- Tab Count Switcher (Left · Tap OR hold anywhere on dock 0.25s) -->
                     <Button
                         android:id="@+id/btnTabs"
                         style="?attr/borderlessButtonStyle"
@@ -276,7 +276,7 @@
                         android:tint="@color/tb_text_primary" />
                 </LinearLayout>
 
-                <!-- Slim charging bar filling smoothly during 0.35s hold anywhere on bottom dock -->
+                <!-- Slim charging bar filling smoothly during 0.25s hold anywhere on bottom dock -->
                 <View
                     android:id="@+id/dockHoldProgress"
                     android:layout_width="match_parent"
