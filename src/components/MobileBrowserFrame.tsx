@@ -171,7 +171,7 @@ export function MobileBrowserFrame({
 
     holdShowTimerRef.current = window.setTimeout(() => {
       setShowHoldIndicator(true);
-    }, 220);
+    }, 120);
 
     let remaining = 4;
     holdIntervalRef.current = window.setInterval(() => {
@@ -192,7 +192,7 @@ export function MobileBrowserFrame({
     if (!dockDownPosRef.current) return;
     const dx = e.clientX - dockDownPosRef.current.x;
     const dy = e.clientY - dockDownPosRef.current.y;
-    if (Math.hypot(dx, dy) > 18) {
+    if (Math.hypot(dx, dy) > 48) {
       clearHoldTimer();
     }
   };
@@ -213,6 +213,13 @@ export function MobileBrowserFrame({
           ? (currentIdx + 1) % tabs.length
           : (currentIdx - 1 + tabs.length) % tabs.length;
       onSwitchTab(tabs[nextIdx].id);
+      return;
+    }
+
+    // If user performed a clean short tap directly on the Search/URL input, focus it now
+    const target = e.target as HTMLElement | null;
+    if (target === addressInputRef.current && Math.hypot(deltaX, deltaY) <= 24) {
+      addressInputRef.current?.focus();
     }
   };
 
@@ -1118,7 +1125,7 @@ export function MobileBrowserFrame({
           }}
           onContextMenu={(e) => e.preventDefault()}
           onClickCapture={handleDockClickCapture}
-          className="relative shrink-0 select-none px-3 pb-3 pt-1.5 [-webkit-touch-callout:none]"
+          className="relative shrink-0 touch-none select-none px-3 pb-3 pt-1.5 [-webkit-touch-callout:none]"
         >
           {showHoldIndicator && (
             <div className="pointer-events-none absolute -top-7 left-1/2 z-20 -translate-x-1/2 rounded-full border border-sky-400/40 bg-[#131A26]/95 px-3 py-1 text-[11px] font-semibold text-white shadow-lg tabular-nums">
@@ -1140,7 +1147,7 @@ export function MobileBrowserFrame({
                 backgroundColor: config.accentColor,
                 opacity: showHoldIndicator ? 1 : 0,
                 transform: showHoldIndicator ? 'scaleX(1)' : 'scaleX(0)',
-                transition: showHoldIndicator ? 'transform 3780ms linear' : 'none',
+                transition: showHoldIndicator ? 'transform 3880ms linear' : 'none',
               }}
             />
 
@@ -1175,6 +1182,11 @@ export function MobileBrowserFrame({
                   ref={addressInputRef}
                   type="text"
                   value={isEditingAddress ? addressDraft : hasUrl ? getDisplayHost(activeTab.url) : ''}
+                  onPointerDown={(e) => {
+                    if (!isEditingAddress) {
+                      e.preventDefault();
+                    }
+                  }}
                   onFocus={() => {
                     setIsEditingAddress(true);
                     setAddressDraft(activeTab.url);

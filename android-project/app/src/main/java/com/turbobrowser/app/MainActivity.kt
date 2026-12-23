@@ -85,10 +85,71 @@ class MainActivity : AppCompatActivity() {
     private val uiHandler = Handler(Looper.getMainLooper())
     private var isRecentsOpen = false
     private var dockHoldActive = false
+    private var dockSwipeCandidate = false
     private var dockHoldTriggered = false
     private var dockDownRawX = 0f
     private var dockDownRawY = 0f
+    private var dockDownTime = 0L
     private var dockHoldSecondsLeft = 4
+    private val dockLocation = IntArray(2)
+    private val dockRect = android.graphics.Rect()
+
+    private val dockHoldShowRunnable = Runnable {
+        if (!dockHoldActive || isRecentsOpen) return@Runnable
+        dockHoldSecondsLeft = 4
+        dockHoldHint.text = "Hold for tabs · ${dockHoldSecondsLeft}s"
+        dockHoldHint.visibility = View.VISIBLE
+        dockHoldProgress.pivotX = 0f
+        dockHoldProgress.scaleX = 0f
+        dockHoldProgress.alpha = 1f
+        dockHoldProgress.animate()
+            .scaleX(1f)
+            .setDuration(HOLD_OPEN_TABS_MS - HOLD_VISUAL_DELAY_MS)
+            .setInterpolator(LinearInterpolator())
+            .start()
+    }
+
+    private val dockCountdownRunnable = object : Runnable {
+        override fun run() {
+            if (!dockHoldActive || isRecentsOpen) return
+            dockHoldSecondsLeft = (dockHoldSecondsLeft - 1).coerceAtLeast(1)
+            dockHoldHint.text = "Hold for tabs · ${dockHoldSecondsLeft}s"
+            if (dockHoldSecondsLeft > 1) {
+                uiHandler.postDelayed(this, 1000L)
+            }
+        }
+    }
+
+    private val dockHoldTriggerRunnable = Runnable {
+        if (!dockHoldActive || isRecentsOpen) return@Runnable
+        dockHoldTriggered = true
+        dockHoldActive = false
+        dockSwipeCandidate = false
+        uiHandler.removeCallbacks(dockHoldShowRunnable)
+        uiHandler.removeCallbacks(dockCountdownRunnable)
+        dockHoldHint.visibility = View.GONE
+        dockHoldProgress.animate().cancel()
+        dockHoldProgress.alpha = 0f
+        dockHoldProgress.scaleX = 0f
+
+        // Cancel every active child touch/ripple/long-press immediately
+        val cancelEvent = MotionEvent.obtain(
+            dockDownTime,
+            android.os.SystemClock.uptimeMillis(),
+            MotionEvent.ACTION_CANCEL,
+            dockDownRawX,
+            dockDownRawY,
+            0
+        )
+        super.dispatchTouchEvent(cancelEvent)
+        cancelEvent.recycle()
+
+        urlInput.clearFocus()
+        urlInput.isCursorVisible = false
+        hideSoftKeyboard()
+        bottomBar.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        openRecentsOverlay()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -262,98 +323,6 @@ class MainActivity : AppCompatActivity() {
             closeRecentsOverlay()
         }
 
-        // Unified 4-second press-and-hold gesture across the ENTIRE bottom navigation dock:
-        // - Short tap keeps every button's normal action (Home, Search/URL, Tabs, Menu)
-        // - Hold anywhere on bottom dock for 4 seconds opens Recent Tabs overlay
-        // - Horizontal swipe left/right on bottom dock switches tabs instantly
-        val dockHoldShowRunnable = Runnable {
-            if (!dockHoldActive || isRecentsOpen) return@Runnable
-            dockHoldSecondsLeft = 4
-            dockHoldHint.text = "Hold for tabs · ${dockHoldSecondsLeft}s"
-            dockHoldHint.visibility = View.VISIBLE
-            dockHoldProgress.pivotX = 0f
-            dockHoldProgress.scaleX = 0f
-            dockHoldProgress.alpha = 1f
-            dockHoldProgress.animate()
-                .scaleX(1f)
-                .setDuration(HOLD_OPEN_TABS_MS - HOLD_VISUAL_DELAY_MS)
-                .setInterpolator(LinearInterpolator())
-                .start()
-        }
-
-        val dockCountdownRunnable = object : Runnable {
-            override fun run() {
-                if (!dockHoldActive || isRecentsOpen) return
-                dockHoldSecondsLeft = (dockHoldSecondsLeft - 1).coerceAtLeast(1)
-                dockHoldHint.text = "Hold for tabs · ${dockHoldSecondsLeft}s"
-                if (dockHoldSecondsLeft > 1) {
-                    uiHandler.postDelayed(this, 1000L)
-                }
-            }
-        }
-
-        val dockHoldTriggerRunnable = Runnable {
-            if (!dockHoldActive) return@Runnable
-            dockHoldTriggered = true
-            dockHoldActive = false
-            uiHandler.removeCallbacks(dockHoldShowRunnable)
-            uiHandler.removeCallbacks(dockCountdownRunnable)
-            dockHoldHint.visibility = View.GONE
-            dockHoldProgress.animate().cancel()
-            dockHoldProgress.alpha = 0f
-            dockHoldProgress.scaleX = 0f
-            urlInput.clearFocus()
-            urlInput.isCursorVisible = false
-            hideSoftKeyboard()
-            listOf<View>(
-                findViewById(R.id.btnHome),
-                btnReload,
-                btnTabs,
-                findViewById(R.id.btnMenu)
-            ).forEach { it.isPressed = false }
-            bottomBar.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            openRecentsOverlay()
-        }
-
-        fun cancelDockHold() {
-            dockHoldActive = false
-            uiHandler.removeCallbacks(dockHoldShowRunnable)
-            uiHandler.removeCallbacks(dockCountdownRunnable)
-            uiHandler.removeCallbacks(dockHoldTriggerRunnable)
-            dockHoldHint.visibility = View.GONE
-            dockHoldProgress.animate().cancel()
-            dockHoldProgress.alpha = 0f
-            dockHoldProgress.scaleX = 0f
-        }
-
-        fun startDockHold(rawX: Float, rawY: Float) {
-            cancelDockHold()
-            dockHoldTriggered = false
-            dockHoldActive = true
-            dockDownRawX = rawX
-            dockDownRawY = rawY
-            uiHandler.postDelayed(dockHoldShowRunnable, HOLD_VISUAL_DELAY_MS)
-            uiHandler.postDelayed(dockCountdownRunnable, 1000L)
-            uiHandler.postDelayed(dockHoldTriggerRunnable, HOLD_OPEN_TABS_MS)
-        }
-
-        fun maybeSwitchTabBySwipe(rawX: Float, rawY: Float): Boolean {
-            val deltaX = rawX - dockDownRawX
-            val deltaY = rawY - dockDownRawY
-            if (abs(deltaX) > dp(64) && abs(deltaX) > abs(deltaY) * 1.4f && tabManager.tabs.size > 1) {
-                val nextIdx = if (deltaX < 0) {
-                    (tabManager.activeIndex + 1) % tabManager.tabs.size
-                } else {
-                    (tabManager.activeIndex - 1 + tabManager.tabs.size) % tabManager.tabs.size
-                }
-                bottomBar.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                tabManager.switchTo(nextIdx)
-                syncUi()
-                return true
-            }
-            return false
-        }
-
         // Completely block native Android floating Paste / Clipboard / AI Creation / Selection popups
         val noOpActionMode = object : ActionMode.Callback {
             override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean = false
@@ -372,99 +341,139 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Dedicated touch handler for the Search/URL bar:
-        // - Returns true on ACTION_DOWN so Android's EditText cursor/handle/Paste menu NEVER triggers while holding!
-        // - Short tap cleanly focuses the box & opens the keyboard
-        // - Hold 4s opens Recent Tabs cleanly
-        // - Horizontal swipe switches tabs
+        // Returns true on ACTION_DOWN so Android's EditText cursor/handle/Paste menu NEVER triggers while holding.
+        // Clean short tap opens the keyboard; Activity.dispatchTouchEvent handles the 4s hold everywhere on the dock.
         urlInput.setOnTouchListener { _, event ->
             when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    startDockHold(event.rawX, event.rawY)
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val moved = abs(event.rawX - dockDownRawX) > dp(20) ||
-                        abs(event.rawY - dockDownRawY) > dp(20)
-                    if (moved && dockHoldActive) cancelDockHold()
-                    true
-                }
+                MotionEvent.ACTION_DOWN -> true
+                MotionEvent.ACTION_MOVE -> true
                 MotionEvent.ACTION_UP -> {
-                    val wasTriggered = dockHoldTriggered
-                    cancelDockHold()
-                    if (wasTriggered) {
-                        dockHoldTriggered = false
-                    } else if (!maybeSwitchTabBySwipe(event.rawX, event.rawY)) {
-                        // Clean short tap -> focus & open keyboard so user can type/search normally
-                        urlInput.requestFocus()
-                        urlInput.isCursorVisible = true
-                        urlInput.setSelection(urlInput.text?.length ?: 0)
-                        showSoftKeyboard()
+                    if (!dockHoldTriggered) {
+                        val movedX = abs(event.rawX - dockDownRawX)
+                        val movedY = abs(event.rawY - dockDownRawY)
+                        if (movedX <= dp(24) && movedY <= dp(24)) {
+                            urlInput.requestFocus()
+                            urlInput.isCursorVisible = true
+                            urlInput.setSelection(urlInput.text?.length ?: 0)
+                            showSoftKeyboard()
+                        }
                     }
-                    true
-                }
-                MotionEvent.ACTION_CANCEL -> {
-                    cancelDockHold()
                     true
                 }
                 else -> true
             }
         }
 
-        // Shared touch listener for outer dock container & all icon buttons
-        val dockTouchListener = View.OnTouchListener { view, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    startDockHold(event.rawX, event.rawY)
-                    false
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val moved = abs(event.rawX - dockDownRawX) > dp(20) ||
-                        abs(event.rawY - dockDownRawY) > dp(20)
-                    if (moved && dockHoldActive) cancelDockHold()
-                    false
-                }
-                MotionEvent.ACTION_UP -> {
-                    val wasTriggered = dockHoldTriggered
-                    cancelDockHold()
-                    if (wasTriggered) {
-                        dockHoldTriggered = false
-                        view.isPressed = false
-                        true
-                    } else if (maybeSwitchTabBySwipe(event.rawX, event.rawY)) {
-                        view.isPressed = false
-                        true
-                    } else {
-                        false
-                    }
-                }
-                MotionEvent.ACTION_CANCEL -> {
-                    cancelDockHold()
-                    false
-                }
-                else -> false
-            }
-        }
-
-        // Cover the ENTIRE marked bottom region (outer margins + pill + gaps + every icon)
-        bottomDockOuter.isClickable = true
-        bottomBar.isClickable = true
-        urlInputContainer.isClickable = true
-        listOf<View>(
-            bottomDockOuter,
-            bottomBar,
-            findViewById(R.id.btnHome),
-            urlInputContainer,
-            btnReload,
-            btnTabs,
-            findViewById(R.id.btnMenu)
-        ).forEach { target ->
-            target.setOnTouchListener(dockTouchListener)
-        }
-
         // Normal short tap on Tabs count opens Recent Tabs instantly
         btnTabs.setOnClickListener {
             openRecentsOverlay()
         }
+    }
+
+    private fun startDockHold(rawX: Float, rawY: Float, downTime: Long) {
+        cancelDockHold()
+        dockHoldTriggered = false
+        dockHoldActive = true
+        dockDownRawX = rawX
+        dockDownRawY = rawY
+        dockDownTime = downTime
+        uiHandler.postDelayed(dockHoldShowRunnable, HOLD_VISUAL_DELAY_MS)
+        uiHandler.postDelayed(dockCountdownRunnable, 1000L)
+        uiHandler.postDelayed(dockHoldTriggerRunnable, HOLD_OPEN_TABS_MS)
+    }
+
+    private fun cancelDockHold() {
+        dockHoldActive = false
+        uiHandler.removeCallbacks(dockHoldShowRunnable)
+        uiHandler.removeCallbacks(dockCountdownRunnable)
+        uiHandler.removeCallbacks(dockHoldTriggerRunnable)
+        if (::dockHoldHint.isInitialized) dockHoldHint.visibility = View.GONE
+        if (::dockHoldProgress.isInitialized) {
+            dockHoldProgress.animate().cancel()
+            dockHoldProgress.alpha = 0f
+            dockHoldProgress.scaleX = 0f
+        }
+    }
+
+    private fun isInsideBottomDock(rawX: Float, rawY: Float): Boolean {
+        if (!::bottomDockOuter.isInitialized || bottomDockOuter.visibility != View.VISIBLE) return false
+        bottomDockOuter.getLocationOnScreen(dockLocation)
+        dockRect.set(
+            dockLocation[0],
+            dockLocation[1] - dp(8),
+            dockLocation[0] + bottomDockOuter.width,
+            dockLocation[1] + bottomDockOuter.height + dp(8)
+        )
+        return dockRect.contains(rawX.toInt(), rawY.toInt())
+    }
+
+    /**
+     * Intercepts ALL touches at the Activity level BEFORE any child view sees them.
+     * Guarantees that holding ANYWHERE on the bottom nav dock (Home, Search bar, Refresh, Tabs, Menu,
+     * gaps, or outer margins) for 4 seconds ALWAYS opens the Recent Tabs switcher — no exceptions.
+     */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (!isRecentsOpen) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (isInsideBottomDock(ev.rawX, ev.rawY)) {
+                        dockSwipeCandidate = true
+                        startDockHold(ev.rawX, ev.rawY, ev.downTime)
+                    } else {
+                        dockSwipeCandidate = false
+                        cancelDockHold()
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (dockHoldActive) {
+                        val moved = abs(ev.rawX - dockDownRawX) > dp(48) ||
+                            abs(ev.rawY - dockDownRawY) > dp(48)
+                        if (moved) cancelDockHold()
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    val wasTriggered = dockHoldTriggered
+                    val wasSwipeCandidate = dockSwipeCandidate
+                    dockSwipeCandidate = false
+                    cancelDockHold()
+                    if (wasTriggered) {
+                        dockHoldTriggered = false
+                        return true
+                    }
+                    if (wasSwipeCandidate) {
+                        val deltaX = ev.rawX - dockDownRawX
+                        val deltaY = ev.rawY - dockDownRawY
+                        if (abs(deltaX) > dp(64) && abs(deltaX) > abs(deltaY) * 1.4f && tabManager.tabs.size > 1) {
+                            val cancelEvent = MotionEvent.obtain(
+                                dockDownTime,
+                                ev.eventTime,
+                                MotionEvent.ACTION_CANCEL,
+                                ev.rawX,
+                                ev.rawY,
+                                0
+                            )
+                            super.dispatchTouchEvent(cancelEvent)
+                            cancelEvent.recycle()
+
+                            val nextIdx = if (deltaX < 0) {
+                                (tabManager.activeIndex + 1) % tabManager.tabs.size
+                            } else {
+                                (tabManager.activeIndex - 1 + tabManager.tabs.size) % tabManager.tabs.size
+                            }
+                            bottomBar.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            tabManager.switchTo(nextIdx)
+                            syncUi()
+                            return true
+                        }
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    dockSwipeCandidate = false
+                    cancelDockHold()
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     private fun showSoftKeyboard() {
@@ -1464,6 +1473,6 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val REQUEST_NOTIFICATIONS = 2001
         private const val HOLD_OPEN_TABS_MS = 4000L
-        private const val HOLD_VISUAL_DELAY_MS = 220L
+        private const val HOLD_VISUAL_DELAY_MS = 120L
     }
 }
