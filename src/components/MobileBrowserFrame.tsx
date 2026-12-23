@@ -929,28 +929,11 @@ export function MobileBrowserFrame({
 
         {/* Full-Screen Android Recent-Apps Style Horizontal Tab Carousel */}
         {sheet === 'tabs' && (
-          <div className="absolute inset-0 z-30 flex flex-col justify-between bg-[#0B0F17]/88 py-6 backdrop-blur-xl">
-            <div className="flex items-center justify-between px-5">
-              <div>
-                <h3 className="font-display text-base font-bold text-white tabular-nums">
-                  Open Tabs ({tabs.length})
-                </h3>
-                <p className="text-[11px] text-slate-400">Swipe up to close · Tap mini screens to jump</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSheet('none')}
-                className="rounded-lg px-2.5 py-1.5 text-xs font-semibold hover:bg-white/10"
-                style={accentStyle}
-              >
-                Done
-              </button>
-            </div>
-
+          <div className="absolute inset-0 z-30 flex flex-col justify-between bg-[#0B0F17]/90 pb-4 pt-2 backdrop-blur-xl">
             <div
               ref={carouselRef}
               onScroll={handleCarouselScroll}
-              className="no-scrollbar flex flex-1 snap-x snap-mandatory items-center gap-4 overflow-x-auto px-11 py-3"
+              className="no-scrollbar flex flex-1 snap-x snap-mandatory items-center gap-4 overflow-x-auto px-9 py-1"
             >
               {tabs.map((tab) => {
                 const isActive = tab.id === activeTab.id;
@@ -992,7 +975,7 @@ export function MobileBrowserFrame({
                       opacity: cardOpacity,
                       transition: isDraggingThis && !isClosingThis ? 'none' : 'transform 190ms ease, opacity 190ms ease',
                     }}
-                    className="flex h-full max-h-[430px] w-[262px] shrink-0 snap-center touch-pan-x flex-col select-none"
+                    className="flex h-full max-h-[540px] w-[278px] shrink-0 snap-center touch-pan-x flex-col select-none"
                   >
                     <div className="mb-2.5 flex items-center gap-2.5 px-1">
                       {tab.isIncognito ? (
@@ -1213,14 +1196,14 @@ export function MobileBrowserFrame({
               </div>
             </div>
 
-            <div className="flex items-center justify-center gap-5 px-6 pt-1">
+            <div className="flex items-center justify-between gap-2 px-3.5 pt-1">
               <button
                 type="button"
                 onClick={() => {
                   onCreateTab('', true);
                   setSheet('none');
                 }}
-                className="flex h-11 min-w-[86px] items-center justify-center gap-1.5 rounded-full border border-violet-400/40 bg-violet-600/25 px-4 text-xs font-semibold text-violet-100 transition-colors hover:bg-violet-600/40"
+                className="flex h-10 flex-1 items-center justify-center gap-1 rounded-full border border-violet-400/40 bg-violet-600/25 px-2 text-[11.5px] font-semibold text-violet-100 transition-colors hover:bg-violet-600/40"
               >
                 <EyeOff className="h-3.5 w-3.5" />
                 <span>Private</span>
@@ -1234,9 +1217,9 @@ export function MobileBrowserFrame({
                 }}
                 aria-label="Close all tabs"
                 title="Close all tabs"
-                className="flex h-14 w-14 items-center justify-center rounded-full border border-white/25 bg-white/20 text-white shadow-xl backdrop-blur-md transition-transform hover:scale-105 hover:bg-white/30 active:scale-95"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/25 bg-white/20 text-white shadow-xl backdrop-blur-md transition-transform hover:scale-105 hover:bg-white/30 active:scale-95"
               >
-                <X className="h-6 w-6" />
+                <X className="h-5 w-5" />
               </button>
 
               <button
@@ -1246,10 +1229,18 @@ export function MobileBrowserFrame({
                   setSheet('none');
                 }}
                 style={accentBgStyle}
-                className="flex h-11 min-w-[86px] items-center justify-center gap-1 rounded-full px-4 text-xs font-semibold text-white shadow-lg transition-transform hover:opacity-95 active:scale-95"
+                className="flex h-10 flex-1 items-center justify-center gap-1 rounded-full px-2 text-[11.5px] font-semibold text-white shadow-lg transition-transform hover:opacity-95 active:scale-95"
               >
-                <Plus className="h-4 w-4" />
+                <Plus className="h-3.5 w-3.5" />
                 <span>New</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSheet('none')}
+                className="flex h-10 flex-1 items-center justify-center rounded-full border border-white/20 bg-slate-800/90 px-2 text-[11.5px] font-semibold text-white transition-colors hover:bg-slate-700"
+              >
+                Done
               </button>
             </div>
           </div>

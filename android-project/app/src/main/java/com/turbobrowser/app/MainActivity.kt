@@ -86,7 +86,6 @@ class MainActivity : AppCompatActivity() {
 
     // Recent-Apps Style Horizontal Tab Carousel
     private lateinit var recentsOverlay: FrameLayout
-    private lateinit var recentsTitle: TextView
     private lateinit var recentsRecyclerView: RecyclerView
     private lateinit var recentsAdapter: RecentsCarouselAdapter
     private lateinit var recentsMiniStrip: RecyclerView
@@ -95,6 +94,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var recentsCloseAllBtn: ImageButton
     private lateinit var recentsPrivateBtn: Button
     private lateinit var recentsNewTabBtn: Button
+    private lateinit var recentsDoneBtn: Button
     private val uiHandler = Handler(Looper.getMainLooper())
     private var isRecentsOpen = false
     private var dockHoldActive = false
@@ -184,12 +184,12 @@ class MainActivity : AppCompatActivity() {
         dockHoldProgress = findViewById(R.id.dockHoldProgress)
 
         recentsOverlay = findViewById(R.id.recentsOverlay)
-        recentsTitle = findViewById(R.id.recentsTitle)
         recentsRecyclerView = findViewById(R.id.recentsRecyclerView)
         recentsMiniStrip = findViewById(R.id.recentsMiniStrip)
         recentsCloseAllBtn = findViewById(R.id.btnRecentsCloseAll)
         recentsPrivateBtn = findViewById(R.id.btnRecentsPrivate)
         recentsNewTabBtn = findViewById(R.id.btnRecentsNewTab)
+        recentsDoneBtn = findViewById(R.id.btnRecentsDone)
 
         appLockOverlay = findViewById(R.id.appLockOverlay)
         lockTitle = findViewById(R.id.lockTitle)
@@ -280,6 +280,14 @@ class MainActivity : AppCompatActivity() {
             setColor(accentColor)
         }
 
+        recentsDoneBtn.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(24).toFloat()
+            setColor(Color.parseColor("#1E293B"))
+            setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+        }
+        recentsDoneBtn.setTextColor(Color.WHITE)
+
         dockHoldProgress.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(2).toFloat()
@@ -293,8 +301,8 @@ class MainActivity : AppCompatActivity() {
         recentsRecyclerView.layoutManager = layoutManager
 
         val screenW = resources.displayMetrics.widthPixels
-        val cardW = (screenW * 0.72f).toInt()
-        val sidePad = ((screenW - cardW) / 2).coerceAtLeast(dp(20))
+        val cardW = (screenW * 0.78f).toInt()
+        val sidePad = ((screenW - cardW) / 2).coerceAtLeast(dp(18))
         recentsRecyclerView.setPadding(sidePad, 0, sidePad, 0)
 
         val snapHelper = PagerSnapHelper()
@@ -314,7 +322,6 @@ class MainActivity : AppCompatActivity() {
             },
             onCloseTab = { index ->
                 tabManager.closeTab(index)
-                recentsTitle.text = "Open Tabs (${tabManager.tabs.size})"
                 focusedRecentsIndex = tabManager.activeIndex.coerceIn(0, (tabManager.tabs.size - 1).coerceAtLeast(0))
                 updateMiniStripPadding()
                 recentsAdapter.notifyDataSetChanged()
@@ -571,7 +578,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun openRecentsOverlay() {
         tabManager.captureActiveSnapshot()
-        recentsTitle.text = "Open Tabs (${tabManager.tabs.size})"
         val target = tabManager.activeIndex.coerceIn(0, (tabManager.tabs.size - 1).coerceAtLeast(0))
         focusedRecentsIndex = target
         updateMiniStripPadding()
