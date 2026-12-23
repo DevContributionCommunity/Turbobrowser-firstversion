@@ -105,6 +105,7 @@ class BrowserStore(context: Context) {
         set(value) = prefs.edit().putString("ext_app_lock_relock_mode", value).apply()
 
     companion object {
+        const val RELOCK_SMART_2S = "smart_2s"
         const val RELOCK_SMART_30S = "smart_30s"
         const val RELOCK_SMART_2M = "smart_2m"
         const val RELOCK_EVERY_SWITCH = "every_switch"

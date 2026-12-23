@@ -63,6 +63,7 @@ class AppLockService : Service() {
     private val unlockedPackages = mutableSetOf<String>()
     private val sessions = mutableMapOf<String, PackageSession>()
     private val launchActivityByPkg = mutableMapOf<String, String>()
+    private var cachedLauncherPackages: Set<String> = emptySet()
     private var audioFocusRequest: AudioFocusRequest? = null
 
     private val legacyAudioFocusListener = AudioManager.OnAudioFocusChangeListener { }
@@ -100,6 +101,7 @@ class AppLockService : Service() {
         store = BrowserStore(this)
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
+        cachedLauncherPackages = loadLauncherPackages()
         createChannel()
         try {
             ContextCompat.registerReceiver(
@@ -238,7 +240,8 @@ class AppLockService : Service() {
                             val isColdEntry = isColdStartClass(pkg, cls)
 
                             if (switchedApp && unlockedPackages.contains(pkg)) {
-                                val justUnlocked = (ts - session.unlockedAtMs) < JUST_UNLOCKED_GRACE_MS
+                                val justUnlocked = !session.destroyedWhileAway &&
+                                    (ts - session.unlockedAtMs) < JUST_UNLOCKED_GRACE_MS
                                 if (!justUnlocked) {
                                     val elapsedAway = if (session.lastLeftForegroundMs > 0L) {
                                         (ts - session.lastLeftForegroundMs).coerceAtLeast(0L)
@@ -248,13 +251,16 @@ class AppLockService : Service() {
                                     val trampolineColdStart = isColdEntry &&
                                         !session.lastContentClass.isNullOrBlank() &&
                                         session.lastContentClass != cls
+                                    val launcherRelaunch = isColdEntry && isLauncherPackage(prevPkg)
 
                                     val shouldRelock = when {
                                         session.destroyedWhileAway -> true
                                         trampolineColdStart -> true
                                         relockMode == BrowserStore.RELOCK_EVERY_SWITCH -> true
+                                        relockMode == BrowserStore.RELOCK_SMART_2S && elapsedAway >= RELOCK_2S_MS -> true
                                         relockMode == BrowserStore.RELOCK_SMART_30S && elapsedAway >= RELOCK_30S_MS -> true
                                         relockMode == BrowserStore.RELOCK_SMART_2M && elapsedAway >= RELOCK_2M_MS -> true
+                                        relockMode == BrowserStore.RELOCK_EXIT_ONLY && launcherRelaunch -> true
                                         else -> false
                                     }
 
@@ -268,7 +274,7 @@ class AppLockService : Service() {
 
                             if (!cls.isNullOrBlank()) {
                                 session.aliveActivities.add(cls)
-                                if (!isColdEntry) {
+                                if (!isColdEntry || session.lastContentClass.isNullOrBlank()) {
                                     session.lastContentClass = cls
                                 }
                             }
@@ -333,6 +339,29 @@ class AppLockService : Service() {
             lower.contains("trampoline") ||
             lower.contains("coldstart") ||
             lower.contains("bootstrap")
+    }
+
+    private fun loadLauncherPackages(): Set<String> {
+        return try {
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            packageManager.queryIntentActivities(intent, 0)
+                .mapNotNull { it.activityInfo?.packageName }
+                .toSet()
+        } catch (_: Exception) {
+            emptySet()
+        }
+    }
+
+    private fun isLauncherPackage(pkg: String?): Boolean {
+        if (pkg.isNullOrBlank()) return false
+        if (cachedLauncherPackages.contains(pkg)) return true
+        val lower = pkg.lowercase()
+        return lower.contains("launcher") ||
+            lower.contains("homescreen") ||
+            lower.contains("miui.home") ||
+            lower.contains("trebuchet") ||
+            lower.contains("quickstep") ||
+            lower.contains("upslide")
     }
 
     private fun isTransientSystemPackage(pkg: String): Boolean {
@@ -641,8 +670,9 @@ class AppLockService : Service() {
     companion object {
         private const val CHANNEL_ID = "turbobrowser_applock"
         private const val NOTIFICATION_ID = 2042
-        private const val POLL_INTERVAL_MS = 300L
-        private const val JUST_UNLOCKED_GRACE_MS = 2_500L
+        private const val POLL_INTERVAL_MS = 250L
+        private const val JUST_UNLOCKED_GRACE_MS = 1_000L
+        private const val RELOCK_2S_MS = 2_000L
         private const val RELOCK_30S_MS = 30_000L
         private const val RELOCK_2M_MS = 120_000L
         private const val EVENT_ACTIVITY_RESUMED = 1

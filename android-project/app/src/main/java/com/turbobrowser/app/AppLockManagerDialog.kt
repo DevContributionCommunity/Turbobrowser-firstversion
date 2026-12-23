@@ -238,19 +238,21 @@ class AppLockManagerDialog(
             )
         }
         val modeOptions = listOf(
-            BrowserStore.RELOCK_SMART_30S to "Exit + 30s",
-            BrowserStore.RELOCK_SMART_2M to "Exit + 2m",
+            BrowserStore.RELOCK_SMART_2S to "2s",
+            BrowserStore.RELOCK_SMART_30S to "30s",
+            BrowserStore.RELOCK_SMART_2M to "2m",
             BrowserStore.RELOCK_EVERY_SWITCH to "Always",
-            BrowserStore.RELOCK_EXIT_ONLY to "Exit Only"
+            BrowserStore.RELOCK_EXIT_ONLY to "Exit"
         )
         val modeChips = mutableListOf<Pair<String, TextView>>()
         fun updateRelockChips() {
             val active = store.externalAppLockRelockMode
             relockDesc.text = when (active) {
-                BrowserStore.RELOCK_SMART_30S -> "Locks immediately on close/reopen, or after 30s away"
-                BrowserStore.RELOCK_SMART_2M -> "Locks immediately on close/reopen, or after 2 min away"
+                BrowserStore.RELOCK_SMART_2S -> "Locks on close/reopen, or after 2s away"
+                BrowserStore.RELOCK_SMART_30S -> "Locks on close/reopen, or after 30s away"
+                BrowserStore.RELOCK_SMART_2M -> "Locks on close/reopen, or after 2 min away"
                 BrowserStore.RELOCK_EVERY_SWITCH -> "Asks password every time you leave and return"
-                else -> "Locks only when app closes or cold-starts fresh"
+                else -> "Locks immediately on close or Home relaunch"
             }
             modeChips.forEach { (key, chip) ->
                 val selected = key == active
@@ -270,9 +272,9 @@ class AppLockManagerDialog(
                 gravity = Gravity.CENTER
                 maxLines = 1
                 setTypeface(typeface, Typeface.BOLD)
-                setPadding(dp(4), dp(8), dp(4), dp(8))
+                setPadding(dp(2), dp(8), dp(2), dp(8))
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (idx < modeOptions.lastIndex) marginEnd = dp(6)
+                    if (idx < modeOptions.lastIndex) marginEnd = dp(5)
                 }
                 setOnClickListener {
                     store.externalAppLockRelockMode = key
