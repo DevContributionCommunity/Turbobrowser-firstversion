@@ -46,6 +46,7 @@ class AppLockManagerDialog(
     private var usageStatusView: TextView? = null
     private var overlayStatusView: TextView? = null
     private var batteryStatusView: TextView? = null
+    private var restrictedHelpCard: LinearLayout? = null
     private var masterSwitch: Switch? = null
     private var appsContainer: LinearLayout? = null
     private var countView: TextView? = null
@@ -252,6 +253,63 @@ class AppLockManagerDialog(
         batteryStatusView = batteryPair.second
         body.addView(batteryPair.first)
 
+        // Android 13/14/15 Sideload Restricted Settings 1-Tap Helper Card
+        val helpCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(12), dp(12), dp(12))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#1A3B82F6"))
+                setStroke(dp(1), Color.parseColor("#553B82F6"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(2)
+                bottomMargin = dp(10)
+            }
+            setOnClickListener {
+                onPermissionLaunch()
+                AppLockPermissions.openAppInfoSettings(activity)
+            }
+        }
+        val helpText = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8)
+            }
+        }
+        helpText.addView(TextView(activity).apply {
+            text = "Seeing \"Access denied\"?"
+            textSize = 12.5f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#93C5FD"))
+        })
+        helpText.addView(TextView(activity).apply {
+            text = "Tap here → App Info → ⋮ (top right) → Allow restricted settings"
+            textSize = 11f
+            setTextColor(Color.parseColor("#CBD5E1"))
+        })
+        val helpBtn = TextView(activity).apply {
+            text = "App Info →"
+            textSize = 11f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(10).toFloat()
+                setColor(accentColor)
+            }
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+        }
+        helpCard.addView(helpText)
+        helpCard.addView(helpBtn)
+        restrictedHelpCard = helpCard
+        body.addView(helpCard)
+
         // Installed Apps Header + Search
         body.addView(TextView(activity).apply {
             text = "Select Apps to Lock"
@@ -309,7 +367,36 @@ class AppLockManagerDialog(
         scroll.addView(body)
         root.addView(scroll)
 
-        // Bottom Done Button
+        // Bottom Action Row: Re-lock All Apps + Done
+        val footerRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+
+        val lockNowBtn = Button(activity).apply {
+            text = "Lock All Now"
+            isAllCaps = false
+            textSize = 13.5f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(textPrimary)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(14).toFloat()
+                setColor(surfaceColor)
+                setStroke(dp(1), borderColor)
+            }
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                marginEnd = dp(10)
+            }
+            setOnClickListener {
+                AppLockService.lockAllNow(activity)
+                Toast.makeText(activity, "All selected apps locked again", Toast.LENGTH_SHORT).show()
+            }
+        }
+
         val doneBtn = Button(activity).apply {
             text = "Done"
             isAllCaps = false
@@ -321,16 +408,15 @@ class AppLockManagerDialog(
                 cornerRadius = dp(14).toFloat()
                 setColor(accentColor)
             }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(48)
-            ).apply { topMargin = dp(10) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
             setOnClickListener {
                 AppLockService.syncState(activity, store)
                 d.dismiss()
             }
         }
-        root.addView(doneBtn)
+        footerRow.addView(lockNowBtn)
+        footerRow.addView(doneBtn)
+        root.addView(footerRow)
 
         d.setContentView(root, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         refreshPermissions()
@@ -348,6 +434,7 @@ class AppLockManagerDialog(
         applyStatusBadge(usageStatusView, usageOk, required = true)
         applyStatusBadge(overlayStatusView, overlayOk, required = true)
         applyStatusBadge(batteryStatusView, batteryOk, required = false)
+        restrictedHelpCard?.visibility = if (usageOk && overlayOk) View.GONE else View.VISIBLE
 
         masterSwitch?.isChecked = store.externalAppLockEnabled && usageOk && overlayOk && store.hasAppLockPattern()
         updateCountSubtitle()

@@ -16,10 +16,14 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
@@ -41,18 +45,31 @@ class AppLockService : Service() {
 
     private lateinit var store: BrowserStore
     private lateinit var windowManager: WindowManager
+    private lateinit var audioManager: AudioManager
     private val handler = Handler(Looper.getMainLooper())
 
     private var overlayView: FrameLayout? = null
     private var overlayPackage: String? = null
     private var lastObservedPackage: String? = null
     private val unlockedPackages = mutableSetOf<String>()
+    private var audioFocusRequest: AudioFocusRequest? = null
+
+    private val legacyAudioFocusListener = AudioManager.OnAudioFocusChangeListener { }
+
+    private val rePauseMediaRunnable = Runnable {
+        if (overlayView != null) {
+            dispatchMediaPause()
+        }
+    }
 
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_SCREEN_OFF) {
-                unlockedPackages.clear()
-                hideOverlay()
+                // Keep unlockedPackages intact so screen off/on never annoyingly re-prompts!
+                // Only dismiss any active lock overlay cleanly if user locked screen before unlocking.
+                if (overlayView != null) {
+                    hideOverlay()
+                }
             }
         }
     }
@@ -68,6 +85,7 @@ class AppLockService : Service() {
         super.onCreate()
         store = BrowserStore(this)
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
         createChannel()
         try {
             ContextCompat.registerReceiver(
@@ -81,9 +99,16 @@ class AppLockService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_LOCK_NOW -> {
+                unlockedPackages.clear()
+                lastObservedPackage = null
+                return START_STICKY
+            }
         }
 
         val notification = buildNotification()
@@ -136,11 +161,8 @@ class AppLockService : Service() {
             return
         }
 
-        val previous = lastObservedPackage
-        if (previous != null && previous != fgPkg) {
-            // Re-arm lock when user leaves a previously unlocked app
-            unlockedPackages.remove(previous)
-        }
+        // Session-based unlock: do NOT remove apps from unlockedPackages when switching apps.
+        // Once unlocked, an app stays open while multitasking / screen off until "Lock Now" is tapped.
         lastObservedPackage = fgPkg
 
         if (locked.contains(fgPkg)) {
@@ -335,13 +357,71 @@ class AppLockService : Service() {
             root.requestFocus()
             overlayView = root
             overlayPackage = targetPkg
+            // Immediately pause background Reels / videos / music while locked
+            pauseBackgroundMedia()
+            handler.removeCallbacks(rePauseMediaRunnable)
+            handler.postDelayed(rePauseMediaRunnable, 180L)
+            handler.postDelayed(rePauseMediaRunnable, 600L)
         } catch (_: Exception) {
             overlayView = null
             overlayPackage = null
         }
     }
 
+    private fun pauseBackgroundMedia() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(false)
+                    .setOnAudioFocusChangeListener(legacyAudioFocusListener)
+                    .build()
+                audioFocusRequest = req
+                audioManager.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.requestAudioFocus(
+                    legacyAudioFocusListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
+                )
+            }
+        } catch (_: Exception) {
+        }
+        dispatchMediaPause()
+    }
+
+    private fun dispatchMediaPause() {
+        try {
+            val eventTime = SystemClock.uptimeMillis()
+            val downEvent = KeyEvent(eventTime, eventTime, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE, 0)
+            val upEvent = KeyEvent(eventTime, eventTime, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE, 0)
+            audioManager.dispatchMediaKeyEvent(downEvent)
+            audioManager.dispatchMediaKeyEvent(upEvent)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseBackgroundMediaHold() {
+        handler.removeCallbacks(rePauseMediaRunnable)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+                audioFocusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.abandonAudioFocus(legacyAudioFocusListener)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     private fun hideOverlay() {
+        releaseBackgroundMediaHold()
         val view = overlayView ?: return
         try {
             windowManager.removeView(view)
@@ -386,6 +466,16 @@ class AppLockService : Service() {
             PendingIntent.FLAG_IMMUTABLE
         )
 
+        val lockNowIntent = Intent(this, AppLockService::class.java).apply {
+            action = ACTION_LOCK_NOW
+        }
+        val lockNowPending = PendingIntent.getService(
+            this,
+            2,
+            lockNowIntent,
+            PendingIntent.FLAG_IMMUTABLE
+        )
+
         val stopIntent = Intent(this, AppLockService::class.java).apply {
             action = ACTION_STOP
         }
@@ -399,10 +489,11 @@ class AppLockService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_turbo)
             .setContentTitle("${getString(R.string.app_name)} App Lock")
-            .setContentText("Protecting your selected apps")
+            .setContentText("Unlocked apps stay open until you tap Lock Now")
             .setContentIntent(openPending)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .addAction(android.R.drawable.ic_lock_lock, "Lock Now", lockNowPending)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Pause", stopPending)
             .build()
     }
@@ -412,6 +503,17 @@ class AppLockService : Service() {
         private const val NOTIFICATION_ID = 2042
         private const val POLL_INTERVAL_MS = 450L
         private const val ACTION_STOP = "com.turbobrowser.app.ACTION_STOP_APPLOCK"
+        private const val ACTION_LOCK_NOW = "com.turbobrowser.app.ACTION_LOCK_NOW"
+
+        fun lockAllNow(context: Context) {
+            try {
+                val intent = Intent(context, AppLockService::class.java).apply {
+                    action = ACTION_LOCK_NOW
+                }
+                context.startService(intent)
+            } catch (_: Exception) {
+            }
+        }
 
         fun start(context: Context) {
             try {
