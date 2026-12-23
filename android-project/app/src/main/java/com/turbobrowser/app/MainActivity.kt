@@ -110,7 +110,7 @@ class MainActivity : AppCompatActivity() {
     private var lockMode: LockMode = LockMode.UNLOCK
     private var isLockOverlayOpen = false
     private var pendingPattern: List<Int>? = null
-    private var appWentToBackground = false
+    private var isSessionUnlocked = false
 
     private val dockHoldShowRunnable = Runnable {
         if (!dockHoldActive || isRecentsOpen) return@Runnable
@@ -203,7 +203,8 @@ class MainActivity : AppCompatActivity() {
         renderQuickSites()
         syncUi()
 
-        if (store.appLockEnabled && store.hasAppLockPattern()) {
+        isSessionUnlocked = savedInstanceState?.getBoolean(KEY_SESSION_UNLOCKED, false) ?: false
+        if (store.appLockEnabled && store.hasAppLockPattern() && !isSessionUnlocked) {
             showLockOverlay(LockMode.UNLOCK)
         }
 
@@ -615,6 +616,7 @@ class MainActivity : AppCompatActivity() {
         when (lockMode) {
             LockMode.UNLOCK -> {
                 if (store.verifyAppLockPattern(pattern)) {
+                    isSessionUnlocked = true
                     patternLockView.showSuccess(180L)
                     uiHandler.postDelayed({ hideLockOverlay() }, 180L)
                 } else {
@@ -636,6 +638,7 @@ class MainActivity : AppCompatActivity() {
                 val first = pendingPattern
                 if (first != null && first == pattern) {
                     store.saveAppLockPattern(pattern)
+                    isSessionUnlocked = true
                     patternLockView.showSuccess(220L)
                     uiHandler.postDelayed({
                         hideLockOverlay()
@@ -686,22 +689,18 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(KEY_SESSION_UNLOCKED, isSessionUnlocked)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onResume() {
         super.onResume()
         stopBackgroundService()
-        if (appWentToBackground) {
-            appWentToBackground = false
-            if (store.appLockEnabled && store.hasAppLockPattern() && !isLockOverlayOpen) {
-                showLockOverlay(LockMode.UNLOCK)
-            }
-        }
     }
 
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations && !isFinishing) {
-            appWentToBackground = true
-        }
         val hasActivePage = !tabManager.activeTab?.url.isNullOrBlank() && tabManager.activeTab?.url != "about:blank"
         if (store.backgroundPlayEnabled && hasActivePage && !isFinishing) {
             startBackgroundServiceIfAllowed()
@@ -1998,5 +1997,6 @@ class MainActivity : AppCompatActivity() {
         private const val REQUEST_NOTIFICATIONS = 2001
         private const val HOLD_OPEN_TABS_MS = 350L
         private const val HOLD_VISUAL_DELAY_MS = 70L
+        private const val KEY_SESSION_UNLOCKED = "session_unlocked"
     }
 }
