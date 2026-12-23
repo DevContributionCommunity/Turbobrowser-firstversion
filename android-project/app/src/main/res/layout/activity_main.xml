@@ -35,6 +35,22 @@
                 android:layout_height="match_parent"
                 android:visibility="gone" />
 
+            <!-- Tiny Subtle Floating 3-Dot Site Menu (Top-Left, visible ONLY when a website/app is open) -->
+            <ImageButton
+                android:id="@+id/btnPageMenu"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_gravity="top|start"
+                android:layout_marginStart="10dp"
+                android:layout_marginTop="10dp"
+                android:contentDescription="Site options"
+                android:elevation="8dp"
+                android:padding="7dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_nav_menu"
+                android:tint="#FFFFFF"
+                android:visibility="gone" />
+
             <!-- Modern Grouped Account Spaces Home Screen -->
             <ScrollView
                 android:id="@+id/homeScreen"
@@ -181,25 +197,13 @@
                     android:paddingStart="6dp"
                     android:paddingEnd="6dp">
 
-                    <!-- Sharp 3-Dot Menu (Left) -->
-                    <ImageButton
-                        android:id="@+id/btnMenu"
-                        android:layout_width="38dp"
-                        android:layout_height="40dp"
-                        android:background="?attr/selectableItemBackgroundBorderless"
-                        android:contentDescription="Menu"
-                        android:padding="9dp"
-                        android:scaleType="fitCenter"
-                        android:src="@drawable/ic_nav_menu"
-                        android:tint="@color/tb_text_primary" />
-
-                    <!-- Tab Count Switcher (Tap OR hold anywhere on dock 0.35s) -->
+                    <!-- Tab Count Switcher (Left · Tap OR hold anywhere on dock 0.35s) -->
                     <Button
                         android:id="@+id/btnTabs"
                         style="?attr/borderlessButtonStyle"
                         android:layout_width="30dp"
                         android:layout_height="30dp"
-                        android:layout_marginStart="2dp"
+                        android:layout_marginStart="6dp"
                         android:layout_marginEnd="4dp"
                         android:minWidth="0dp"
                         android:minHeight="0dp"

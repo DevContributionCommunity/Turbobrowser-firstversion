@@ -16,6 +16,7 @@ data class BrowserTab(
     val isIncognito: Boolean = false,
     val profileId: String = "default",
     val profileLabel: String = "",
+    var isDesktopMode: Boolean = false,
     val webView: WebView,
     var previewBitmap: Bitmap? = null,
     var faviconBitmap: Bitmap? = null
@@ -38,7 +39,8 @@ class TabManager(
         isIncognito: Boolean = false,
         switchToTab: Boolean = true,
         profileId: String = "default",
-        profileLabel: String = ""
+        profileLabel: String = "",
+        initialDesktopMode: Boolean = false
     ): BrowserTab {
         captureActiveSnapshot()
         val hasRealUrl = initialUrl.isNotBlank() && initialUrl != "about:blank"
@@ -57,6 +59,7 @@ class TabManager(
             isIncognito = isIncognito,
             profileId = profileId.ifBlank { "default" },
             profileLabel = profileLabel,
+            isDesktopMode = initialDesktopMode,
             webView = webView
         )
         tabs.add(tab)

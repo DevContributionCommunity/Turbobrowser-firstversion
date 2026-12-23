@@ -126,6 +126,7 @@ type OverlaySheet =
   | 'none'
   | 'tabs'
   | 'menu'
+  | 'settings'
   | 'bookmarks'
   | 'history'
   | 'addSite'
@@ -617,16 +618,9 @@ export function MobileBrowserFrame({
                 {/* Tiny Subtle Settings Gear Icon — Home Screen ONLY (auto-hides when any website/app opens) */}
                 <button
                   type="button"
-                  onClick={() => {
-                    setSelectedManageGroupId(accountGroups[0]?.id || '');
-                    setShowNewGroupForm(accountGroups.length === 0);
-                    setConfirmClearAll(false);
-                    setEditingGroupId(null);
-                    setEditingSiteId(null);
-                    setSheet('manageHome');
-                  }}
-                  aria-label="Manage spaces and apps"
-                  title="Manage spaces & apps"
+                  onClick={() => setSheet('settings')}
+                  aria-label="Browser settings"
+                  title="Settings"
                   className="absolute right-0.5 top-0 z-10 flex h-7 w-7 items-center justify-center rounded-full border border-slate-300/60 bg-white/75 text-slate-500 backdrop-blur-sm transition-colors hover:border-slate-400 hover:text-slate-900 dark:border-white/15 dark:bg-[#131A26]/80 dark:text-slate-400 dark:hover:border-white/30 dark:hover:text-white"
                 >
                   <Settings className="h-3.5 w-3.5" />
@@ -831,17 +825,29 @@ export function MobileBrowserFrame({
             </div>
           ) : (
             /* Immersive Active Page View (Honest Android WebView Preview) */
-            <div className="space-y-4 pt-2">
-              <div className="flex items-center justify-between">
-                <div className="flex min-w-0 items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                  <Globe className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate font-mono">{getDisplayHost(activeTab.url)}</span>
+            <div className="space-y-4 pt-1">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  {/* Tiny Subtle Floating 3-Dot Site Menu — Top-Left, visible ONLY when a website/app is open */}
+                  <button
+                    type="button"
+                    onClick={() => setSheet(sheet === 'menu' ? 'none' : 'menu')}
+                    aria-label="Site options"
+                    title="Site options"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/25 bg-[#0B0F17]/75 text-white shadow-sm backdrop-blur-sm transition-colors hover:bg-[#0B0F17]"
+                  >
+                    <MoreHorizontal className="h-4 w-4" />
+                  </button>
+                  <div className="flex min-w-0 items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                    <Globe className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate font-mono">{getDisplayHost(activeTab.url)}</span>
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => onToggleBookmark(activeTab.title, activeTab.url)}
                   aria-label={isCurrentBookmarked ? 'Remove bookmark' : 'Save bookmark'}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-200/70 text-slate-600 transition-colors hover:bg-slate-200 dark:bg-[#1B2434] dark:text-slate-300"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-200/70 text-slate-600 transition-colors hover:bg-slate-200 dark:bg-[#1B2434] dark:text-slate-300"
                 >
                   <Star
                     className="h-4 w-4"
@@ -1258,10 +1264,23 @@ export function MobileBrowserFrame({
             <div className="max-h-[78%] overflow-y-auto rounded-t-3xl border-t border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131A26]">
               <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-700" />
 
+              {/* Minimal Site-Only Menu (Top-Left 3-Dot when website/app is open) */}
               {sheet === 'menu' && (
                 <div className="space-y-2">
-                  {/* Compact Quick Action Strip inside Menu (Back / Forward / New Tab / Bookmark) */}
-                  <div className="grid grid-cols-4 gap-2 pb-2">
+                  <div className="flex items-center justify-between px-1 pb-1">
+                    <span className="truncate font-mono text-xs font-semibold text-slate-600 dark:text-slate-300">
+                      {hasUrl ? getDisplayHost(activeTab.url) : config.appName}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSheet('none')}
+                      className="text-xs font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                    >
+                      Close
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-2 pb-1">
                     <button
                       type="button"
                       disabled={!canGoBack}
@@ -1288,14 +1307,15 @@ export function MobileBrowserFrame({
                     </button>
                     <button
                       type="button"
+                      disabled={!hasUrl}
                       onClick={() => {
-                        onCreateTab('', false);
+                        onReload();
                         setSheet('none');
                       }}
-                      className="flex h-14 flex-col items-center justify-center gap-1 rounded-2xl bg-slate-100 text-[10.5px] font-medium text-slate-800 dark:bg-[#1B2434] dark:text-slate-100"
+                      className="flex h-14 flex-col items-center justify-center gap-1 rounded-2xl bg-slate-100 text-[10.5px] font-medium text-slate-800 disabled:opacity-35 dark:bg-[#1B2434] dark:text-slate-100"
                     >
-                      <Plus className="h-4 w-4" style={accentStyle} />
-                      <span>New Tab</span>
+                      <RotateCw className="h-4 w-4" />
+                      <span>Reload</span>
                     </button>
                     <button
                       type="button"
@@ -1314,24 +1334,99 @@ export function MobileBrowserFrame({
                     </button>
                   </div>
 
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleDesktopTab();
+                      setSheet('none');
+                    }}
+                    className="flex min-h-[46px] w-full items-center justify-between rounded-xl px-3 transition-colors hover:bg-slate-100 dark:hover:bg-[#1B2434]"
+                  >
+                    <span className="flex items-center gap-3 text-sm font-medium text-slate-800 dark:text-slate-100">
+                      {activeTab.isDesktopMode ? (
+                        <Smartphone className="h-4.5 w-4.5 text-slate-500 dark:text-slate-400" />
+                      ) : (
+                        <Monitor className="h-4.5 w-4.5 text-slate-500 dark:text-slate-400" />
+                      )}
+                      <span>{activeTab.isDesktopMode ? 'Switch to Mobile Site' : 'Desktop Site'}</span>
+                    </span>
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                        activeTab.isDesktopMode
+                          ? 'bg-emerald-500/15 text-emerald-500'
+                          : 'bg-slate-200/80 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                      }`}
+                    >
+                      {activeTab.isDesktopMode ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSheet('addSite')}
+                    className="flex min-h-[46px] w-full items-center justify-between rounded-xl px-3 transition-colors hover:bg-slate-100 dark:hover:bg-[#1B2434]"
+                  >
+                    <span className="flex items-center gap-3 text-sm font-medium text-slate-800 dark:text-slate-100">
+                      <Plus className="h-4.5 w-4.5 text-slate-500 dark:text-slate-400" />
+                      <span>Add to Home Shortcut</span>
+                    </span>
+                  </button>
+
+                  {hasUrl && (
+                    <a
+                      href={activeTab.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={() => setSheet('none')}
+                      className="flex min-h-[46px] w-full items-center justify-between rounded-xl px-3 transition-colors hover:bg-slate-100 dark:hover:bg-[#1B2434]"
+                    >
+                      <span className="flex items-center gap-3 text-sm font-medium text-slate-800 dark:text-slate-100">
+                        <ExternalLink className="h-4.5 w-4.5 text-slate-500 dark:text-slate-400" />
+                        <span>Open Externally</span>
+                      </span>
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {/* Full Browser Settings Hub (Tiny Gear Icon on Home Screen) */}
+              {sheet === 'settings' && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between px-1 pb-1.5">
+                    <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                      {config.appName.trim() || 'TurboBrowser'} Settings
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setSheet('none')}
+                      className="text-xs font-semibold text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                    >
+                      Done
+                    </button>
+                  </div>
+
                   {[
                     {
-                      icon: Bookmark,
-                      label: 'Bookmarks',
-                      meta: `${bookmarks.length} saved`,
-                      action: () => setSheet('bookmarks'),
-                    },
-                    {
-                      icon: Clock,
-                      label: 'History',
-                      meta: `${history.length} visited`,
-                      action: () => setSheet('history'),
+                      icon: Settings,
+                      label: 'Manage Spaces & Apps',
+                      meta: `${accountGroups.length} tabs`,
+                      action: () => {
+                        setSelectedManageGroupId(accountGroups[0]?.id || '');
+                        setShowNewGroupForm(accountGroups.length === 0);
+                        setConfirmClearAll(false);
+                        setEditingGroupId(null);
+                        setEditingSiteId(null);
+                        setSheet('manageHome');
+                      },
                     },
                     {
                       icon: Plus,
-                      label: 'Add Website Shortcut',
-                      meta: 'Speed Dial',
-                      action: () => setSheet('addSite'),
+                      label: 'New Tab',
+                      meta: `${tabs.length} open`,
+                      action: () => {
+                        onCreateTab('', false);
+                        setSheet('none');
+                      },
                     },
                     {
                       icon: UserPlus,
@@ -1352,6 +1447,18 @@ export function MobileBrowserFrame({
                       },
                     },
                     {
+                      icon: Bookmark,
+                      label: 'Bookmarks',
+                      meta: `${bookmarks.length} saved`,
+                      action: () => setSheet('bookmarks'),
+                    },
+                    {
+                      icon: Clock,
+                      label: 'History',
+                      meta: `${history.length} visited`,
+                      action: () => setSheet('history'),
+                    },
+                    {
                       icon: Shield,
                       label: 'Ad & Tracker Shield',
                       meta: config.adBlockEnabled ? 'ON' : 'OFF',
@@ -1368,15 +1475,6 @@ export function MobileBrowserFrame({
                       label: 'Background Audio Play',
                       meta: config.backgroundPlayEnabled ? 'ON' : 'OFF',
                       action: () => onToggleBackgroundPlay(),
-                    },
-                    {
-                      icon: activeTab.isDesktopMode ? Smartphone : Monitor,
-                      label: activeTab.isDesktopMode ? 'Switch to Mobile Site' : 'Request Desktop Site',
-                      meta: activeTab.isDesktopMode ? 'Desktop' : 'Mobile',
-                      action: () => {
-                        onToggleDesktopTab();
-                        setSheet('none');
-                      },
                     },
                     {
                       icon: Lock,
@@ -1404,6 +1502,12 @@ export function MobileBrowserFrame({
                             : 'OFF',
                       action: () => setSheet('extAppLock'),
                     },
+                    {
+                      icon: Plus,
+                      label: 'Add Website Shortcut',
+                      meta: 'Speed Dial',
+                      action: () => setSheet('addSite'),
+                    },
                   ].map((item) => {
                     const Icon = item.icon;
                     return (
@@ -1411,7 +1515,7 @@ export function MobileBrowserFrame({
                         key={item.label}
                         type="button"
                         onClick={item.action}
-                        className="flex min-h-[46px] w-full items-center justify-between rounded-xl px-3 transition-colors hover:bg-slate-100 dark:hover:bg-[#1B2434]"
+                        className="flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 transition-colors hover:bg-slate-100 dark:hover:bg-[#1B2434]"
                       >
                         <span className="flex items-center gap-3 text-sm font-medium text-slate-800 dark:text-slate-100">
                           <Icon className="h-4.5 w-4.5 text-slate-500 dark:text-slate-400" />
@@ -1434,7 +1538,7 @@ export function MobileBrowserFrame({
                     </h3>
                     <button
                       type="button"
-                      onClick={() => setSheet('menu')}
+                      onClick={() => setSheet('settings')}
                       className="text-xs font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white"
                     >
                       Back
@@ -1499,7 +1603,7 @@ export function MobileBrowserFrame({
                       )}
                       <button
                         type="button"
-                        onClick={() => setSheet('menu')}
+                        onClick={() => setSheet('settings')}
                         className="text-xs font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white"
                       >
                         Back
@@ -2055,7 +2159,7 @@ export function MobileBrowserFrame({
                     </h3>
                     <button
                       type="button"
-                      onClick={() => setSheet('menu')}
+                      onClick={() => setSheet('settings')}
                       className="text-xs font-medium text-slate-500"
                     >
                       Back
@@ -2101,7 +2205,7 @@ export function MobileBrowserFrame({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setSheet('menu')}
+                      onClick={() => setSheet('settings')}
                       className="text-xs font-medium text-slate-500"
                     >
                       Back
@@ -2286,16 +2390,6 @@ export function MobileBrowserFrame({
                 transition: showHoldIndicator ? 'transform 280ms linear' : 'none',
               }}
             />
-
-            {/* Menu (Left) */}
-            <button
-              type="button"
-              onClick={() => setSheet(sheet === 'menu' ? 'none' : 'menu')}
-              aria-label="Browser menu"
-              className="flex h-10 w-9 shrink-0 items-center justify-center rounded-full text-slate-600 transition-colors hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-            >
-              <MoreHorizontal className="h-5 w-5" />
-            </button>
 
             {/* Tap Tabs Counter (Left · Hold anywhere on bar 0.35s also opens tabs) */}
             <button

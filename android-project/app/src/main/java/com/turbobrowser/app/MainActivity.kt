@@ -72,6 +72,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var urlInput: EditText
     private lateinit var urlInputContainer: LinearLayout
     private lateinit var btnReload: ImageButton
+    private lateinit var btnPageMenu: ImageButton
     private lateinit var pageProgress: ProgressBar
     private lateinit var webViewContainer: FrameLayout
     private lateinit var homeScreen: View
@@ -83,6 +84,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var bottomBar: LinearLayout
     private lateinit var btnTabs: Button
     private lateinit var dockHoldProgress: View
+    private val defaultMobileUserAgent: String by lazy { WebSettings.getDefaultUserAgent(this) }
 
     // Recent-Apps Style Horizontal Tab Carousel
     private lateinit var recentsOverlay: FrameLayout
@@ -171,6 +173,7 @@ class MainActivity : AppCompatActivity() {
         urlInput = findViewById(R.id.urlInput)
         urlInputContainer = findViewById(R.id.urlInputContainer)
         btnReload = findViewById(R.id.btnReload)
+        btnPageMenu = findViewById(R.id.btnPageMenu)
         pageProgress = findViewById(R.id.pageProgress)
         webViewContainer = findViewById(R.id.webViewContainer)
         homeScreen = findViewById(R.id.homeScreen)
@@ -206,7 +209,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         val initialIntentUrl = intent?.dataString.orEmpty()
-        tabManager.createTab(initialUrl = initialIntentUrl, isIncognito = false)
+        tabManager.createTab(
+            initialUrl = if (store.desktopMode && initialIntentUrl.isNotBlank()) toDesktopUrl(initialIntentUrl) else initialIntentUrl,
+            isIncognito = false,
+            initialDesktopMode = store.desktopMode
+        )
 
         setupRecentsCarousel()
         setupControls()
@@ -292,6 +299,12 @@ class MainActivity : AppCompatActivity() {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(2).toFloat()
             setColor(accentColor)
+        }
+
+        btnPageMenu.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#A60B0F17"))
+            setStroke(dp(1), Color.parseColor("#4DFFFFFF"))
         }
     }
 
@@ -896,8 +909,7 @@ class MainActivity : AppCompatActivity() {
 
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         if (store.desktopMode) {
-            settings.userAgentString =
-                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+            settings.userAgentString = DESKTOP_USER_AGENT
         }
 
         if (!appliedIsolatedProfile) {
@@ -911,7 +923,18 @@ class MainActivity : AppCompatActivity() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val uri = request?.url ?: return false
                 val scheme = uri.scheme?.lowercase() ?: ""
-                if (scheme == "http" || scheme == "https") return false
+                if (scheme == "http" || scheme == "https") {
+                    val tab = tabManager.tabs.find { it.webView === view }
+                    if (tab?.isDesktopMode == true && request.isForMainFrame) {
+                        val original = uri.toString()
+                        val forcedDesktop = toDesktopUrl(original)
+                        if (forcedDesktop != original) {
+                            view?.loadUrl(forcedDesktop, mapOf("Cache-Control" to "no-cache"))
+                            return true
+                        }
+                    }
+                    return false
+                }
                 return try {
                     startActivity(Intent(Intent.ACTION_VIEW, uri))
                     true
@@ -934,6 +957,9 @@ class MainActivity : AppCompatActivity() {
                 if (tab != null) {
                     tab.url = url
                     tab.showingHome = false
+                    if (tab.isDesktopMode) {
+                        view?.evaluateJavascript(DESKTOP_VIEWPORT_JS, null)
+                    }
                 }
                 if (store.backgroundPlayEnabled) {
                     view?.evaluateJavascript(AdBlockEngine.backgroundKeepAliveJs, null)
@@ -946,6 +972,10 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageCommitVisible(view: WebView?, url: String?) {
                 if (url.isNullOrBlank() || url == "about:blank") return
+                val tab = tabManager.tabs.find { it.webView === view }
+                if (tab?.isDesktopMode == true) {
+                    view?.evaluateJavascript(DESKTOP_VIEWPORT_JS, null)
+                }
                 if (view === tabManager.activeTab?.webView) {
                     uiHandler.postDelayed({ tabManager.captureActiveSnapshot() }, 280L)
                 }
@@ -963,6 +993,9 @@ class MainActivity : AppCompatActivity() {
                         tab.title = FaviconLoader.hostOf(url).ifBlank { url }
                     }
                     if (!tab.isIncognito) store.addHistory(tab.title, tab.url)
+                    if (tab.isDesktopMode) {
+                        view?.evaluateJavascript(DESKTOP_VIEWPORT_JS, null)
+                    }
                 }
                 if (store.adBlockEnabled) {
                     view?.evaluateJavascript(AdBlockEngine.cosmeticFilterJs, null)
@@ -1057,8 +1090,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        findViewById<ImageButton>(R.id.btnMenu).setOnClickListener { showBrowserMenu() }
-        findViewById<ImageButton>(R.id.btnHomeSettings).setOnClickListener { showManageHomeDialog() }
+        btnPageMenu.setOnClickListener { showPageMenu() }
+        findViewById<ImageButton>(R.id.btnHomeSettings).setOnClickListener { showSettingsHubDialog() }
 
         urlInput.setOnEditorActionListener { _, actionId, event ->
             val isGo = actionId == EditorInfo.IME_ACTION_GO ||
@@ -1072,8 +1105,83 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun toDesktopUrl(rawUrl: String): String {
+        return try {
+            val uri = Uri.parse(rawUrl)
+            val host = uri.host?.lowercase() ?: return rawUrl
+            val isYouTube = host == "m.youtube.com" || host == "youtube.com" || host == "www.youtube.com"
+            if (isYouTube) {
+                val builder = uri.buildUpon().authority("www.youtube.com").clearQuery()
+                for (name in uri.queryParameterNames) {
+                    if (name.equals("app", true) || name.equals("persist_app", true)) continue
+                    uri.getQueryParameters(name).forEach { v -> builder.appendQueryParameter(name, v) }
+                }
+                builder.appendQueryParameter("persist_app", "1")
+                builder.appendQueryParameter("app", "desktop")
+                return builder.build().toString()
+            }
+            val newHost = when {
+                host == "mobile.twitter.com" || host == "m.twitter.com" -> "x.com"
+                host.contains(".m.wikipedia.org") -> host.replace(".m.wikipedia.org", ".wikipedia.org")
+                host.startsWith("m.") && host.length > 2 -> "www." + host.removePrefix("m.")
+                else -> return rawUrl
+            }
+            uri.buildUpon().authority(newHost).build().toString()
+        } catch (_: Exception) {
+            rawUrl
+        }
+    }
+
+    private fun toMobileUrl(rawUrl: String): String {
+        return try {
+            val uri = Uri.parse(rawUrl)
+            val host = uri.host?.lowercase() ?: return rawUrl
+            val isYouTube = host == "www.youtube.com" || host == "youtube.com" || host == "m.youtube.com"
+            if (isYouTube) {
+                val builder = uri.buildUpon().authority("m.youtube.com").clearQuery()
+                for (name in uri.queryParameterNames) {
+                    if (name.equals("app", true) || name.equals("persist_app", true)) continue
+                    uri.getQueryParameters(name).forEach { v -> builder.appendQueryParameter(name, v) }
+                }
+                builder.appendQueryParameter("persist_app", "1")
+                builder.appendQueryParameter("app", "m")
+                return builder.build().toString()
+            }
+            if (host == "www.facebook.com") {
+                return uri.buildUpon().authority("m.facebook.com").build().toString()
+            }
+            rawUrl
+        } catch (_: Exception) {
+            rawUrl
+        }
+    }
+
+    private fun applyDesktopModeToTab(tab: BrowserTab, enabled: Boolean, reloadNow: Boolean = true) {
+        tab.isDesktopMode = enabled
+        val settings = tab.webView.settings
+        settings.userAgentString = if (enabled) DESKTOP_USER_AGENT else defaultMobileUserAgent
+        settings.useWideViewPort = true
+        settings.loadWithOverviewMode = true
+        settings.setSupportZoom(true)
+        settings.builtInZoomControls = true
+        settings.displayZoomControls = false
+
+        if (!reloadNow) return
+        val current = tab.url
+        if (current.isBlank() || current == "about:blank") return
+
+        val targetUrl = if (enabled) toDesktopUrl(current) else toMobileUrl(current)
+        tab.url = targetUrl
+        tab.showingHome = false
+        tab.previewBitmap?.recycle()
+        tab.previewBitmap = null
+        tab.webView.stopLoading()
+        tab.webView.loadUrl(targetUrl, mapOf("Cache-Control" to "no-cache", "Pragma" to "no-cache"))
+        syncUi()
+    }
+
     private fun navigateSite(site: QuickSite) {
-        val target = resolveInputToUrl(site.url)
+        val rawTarget = resolveInputToUrl(site.url)
         val group = store.getAccountGroups().find { it.id == site.groupId }
         val resolvedProfileId = group?.profileId ?: site.profileId
         val resolvedLabel = when {
@@ -1083,6 +1191,7 @@ class MainActivity : AppCompatActivity() {
         val siteProfile = safeProfileName(resolvedProfileId)
         val active = tabManager.activeTab
         if (active != null && !active.isIncognito && safeProfileName(active.profileId) == siteProfile) {
+            val target = if (active.isDesktopMode) toDesktopUrl(rawTarget) else rawTarget
             active.url = target
             active.showingHome = false
             active.title = FaviconLoader.hostOf(target).ifBlank { site.name }
@@ -1090,13 +1199,15 @@ class MainActivity : AppCompatActivity() {
             active.previewBitmap = null
             active.webView.loadUrl(target)
         } else {
+            val target = if (store.desktopMode) toDesktopUrl(rawTarget) else rawTarget
             // Never mix logins across profiles: open a dedicated WebView bound to group/site profileId
             tabManager.createTab(
                 initialUrl = target,
                 isIncognito = false,
                 switchToTab = true,
                 profileId = siteProfile,
-                profileLabel = resolvedLabel
+                profileLabel = resolvedLabel,
+                initialDesktopMode = store.desktopMode
             )
         }
         urlInput.clearFocus()
@@ -1104,8 +1215,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun navigateActiveTab(rawInput: String) {
-        val target = resolveInputToUrl(rawInput)
-        val active = tabManager.activeTab ?: tabManager.createTab()
+        val rawTarget = resolveInputToUrl(rawInput)
+        val active = tabManager.activeTab ?: tabManager.createTab(initialDesktopMode = store.desktopMode)
+        val target = if (active.isDesktopMode) toDesktopUrl(rawTarget) else rawTarget
         active.url = target
         active.showingHome = false
         active.title = FaviconLoader.hostOf(target).ifBlank { target }
@@ -1148,6 +1260,8 @@ class MainActivity : AppCompatActivity() {
         homeScreen.visibility = if (showWeb) View.GONE else View.VISIBLE
         webViewContainer.visibility = if (showWeb) View.VISIBLE else View.GONE
         btnReload.visibility = if (showWeb) View.VISIBLE else View.GONE
+        btnPageMenu.visibility = if (showWeb) View.VISIBLE else View.GONE
+        if (showWeb) btnPageMenu.bringToFront()
 
         val displayHost = if (showWeb) {
             FaviconLoader.hostOf(active?.url.orEmpty()).ifBlank { active?.url.orEmpty() }
@@ -1974,10 +2088,86 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun showBrowserMenu() {
-        val active = tabManager.activeTab
-        val hasUrl = !active?.url.isNullOrBlank() && active?.url != "about:blank"
-        val isSaved = hasUrl && store.isBookmarked(active?.url.orEmpty())
+    /**
+     * Minimal site-only menu triggered by the tiny floating top-left 3-dot icon
+     * whenever a website or app is open.
+     */
+    private fun showPageMenu() {
+        val active = tabManager.activeTab ?: return
+        val hasUrl = active.url.isNotBlank() && active.url != "about:blank"
+        if (!hasUrl) return
+        val isSaved = store.isBookmarked(active.url)
+        val desktopStatus = if (active.isDesktopMode) "ON" else "OFF"
+
+        val options = arrayOf(
+            if (isSaved) "Remove Bookmark" else "Bookmark This Page",
+            "Desktop Site: $desktopStatus",
+            "Reload Page",
+            "Go Back",
+            "Go Forward",
+            "Add to Home Shortcut",
+            "Share Link"
+        )
+        AlertDialog.Builder(this)
+            .setTitle(FaviconLoader.hostOf(active.url).ifBlank { active.title })
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> {
+                        val saved = store.toggleBookmark(active.title, active.url)
+                        Toast.makeText(this, if (saved) "Bookmark saved" else "Bookmark removed", Toast.LENGTH_SHORT).show()
+                    }
+                    1 -> {
+                        val nextDesktop = !active.isDesktopMode
+                        applyDesktopModeToTab(active, nextDesktop, reloadNow = true)
+                        Toast.makeText(
+                            this,
+                            if (nextDesktop) "Desktop view ON (reloading)" else "Mobile view ON (reloading)",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    2 -> {
+                        active.webView.reload()
+                        syncUi()
+                    }
+                    3 -> {
+                        if (active.webView.canGoBack()) {
+                            active.webView.goBack()
+                            syncUi()
+                        } else {
+                            Toast.makeText(this, "No previous page", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    4 -> {
+                        if (active.webView.canGoForward()) {
+                            active.webView.goForward()
+                            syncUi()
+                        } else {
+                            Toast.makeText(this, "No forward page", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    5 -> showAddSiteDialog()
+                    6 -> {
+                        try {
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                action = Intent.ACTION_SEND
+                                putExtra(Intent.EXTRA_TEXT, active.url)
+                                type = "text/plain"
+                            }
+                            startActivity(Intent.createChooser(sendIntent, "Share link"))
+                        } catch (_: Exception) {
+                            Toast.makeText(this, "Unable to share link", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+            .show()
+    }
+
+    /**
+     * Full browser Settings hub opened from the tiny gear icon on the Home screen.
+     * Contains all heavy tools moved out of the bottom dock.
+     */
+    private fun showSettingsHubDialog() {
         val adStatus = if (store.adBlockEnabled) "ON (${AdBlockEngine.blockedCount} blocked)" else "OFF"
         val popupStatus = if (store.popupBlockEnabled) "ON" else "OFF"
         val bgStatus = if (store.backgroundPlayEnabled) "ON" else "OFF"
@@ -1993,31 +2183,30 @@ class MainActivity : AppCompatActivity() {
         }
 
         val options = arrayOf(
+            "Manage Spaces & Apps",
             "New Tab",
             "New Separate Account Tab",
             "New Private Tab",
-            if (isSaved) "Remove Bookmark" else "Bookmark This Page",
-            "Go Back (Previous Site)",
-            "Go Forward",
             "Bookmarks",
             "History",
             "Ad & Tracker Shield: $adStatus",
             "Pop-up Blocker: $popupStatus",
             "Background Play: $bgStatus",
-            "Desktop Site: $desktopStatus",
+            "Default Desktop Mode: $desktopStatus",
             "App Lock (Pattern): $lockStatus",
             "Lock Other Apps: $extLockStatus",
             "Add Website Shortcut"
         )
         AlertDialog.Builder(this)
-            .setTitle(getString(R.string.app_name))
+            .setTitle("${getString(R.string.app_name)} Settings")
             .setItems(options) { _, which ->
                 when (which) {
-                    0 -> {
-                        tabManager.createTab(initialUrl = "", isIncognito = false, switchToTab = true)
+                    0 -> showManageHomeDialog()
+                    1 -> {
+                        tabManager.createTab(initialUrl = "", isIncognito = false, switchToTab = true, initialDesktopMode = store.desktopMode)
                         syncUi()
                     }
-                    1 -> {
+                    2 -> {
                         val acctNum = store.nextAccountNumber()
                         val label = "A$acctNum"
                         val profileId = "acct_${System.currentTimeMillis()}"
@@ -2026,7 +2215,8 @@ class MainActivity : AppCompatActivity() {
                             isIncognito = false,
                             switchToTab = true,
                             profileId = profileId,
-                            profileLabel = label
+                            profileLabel = label,
+                            initialDesktopMode = store.desktopMode
                         )
                         syncUi()
                         if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
@@ -2035,62 +2225,39 @@ class MainActivity : AppCompatActivity() {
                             Toast.makeText(this, "Update Android System WebView to enable separate logins", Toast.LENGTH_LONG).show()
                         }
                     }
-                    2 -> {
-                        tabManager.createTab(isIncognito = true, switchToTab = true)
+                    3 -> {
+                        tabManager.createTab(isIncognito = true, switchToTab = true, initialDesktopMode = store.desktopMode)
                         syncUi()
                     }
-                    3 -> {
-                        if (active != null && hasUrl) {
-                            val saved = store.toggleBookmark(active.title, active.url)
-                            Toast.makeText(this, if (saved) "Bookmark saved" else "Bookmark removed", Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(this, "Open a website first to bookmark", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                    4 -> {
-                        if (active != null && active.showingHome && hasUrl) {
-                            active.showingHome = false
-                            syncUi()
-                        } else if (active?.webView?.canGoBack() == true) {
-                            active.webView.goBack()
-                            syncUi()
-                        } else {
-                            Toast.makeText(this, "No previous page", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                    5 -> {
-                        if (active?.webView?.canGoForward() == true) {
-                            active.showingHome = false
-                            active.webView.goForward()
-                            syncUi()
-                        } else {
-                            Toast.makeText(this, "No forward page", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                    6 -> showEntriesDialog("Bookmarks", store.getBookmarks(), isHistory = false)
-                    7 -> showEntriesDialog("History", store.getHistory(), isHistory = true)
-                    8 -> {
+                    4 -> showEntriesDialog("Bookmarks", store.getBookmarks(), isHistory = false)
+                    5 -> showEntriesDialog("History", store.getHistory(), isHistory = true)
+                    6 -> {
                         store.adBlockEnabled = !store.adBlockEnabled
                         Toast.makeText(this, "Ad Shield ${if (store.adBlockEnabled) "ON" else "OFF"} — reload page to apply", Toast.LENGTH_SHORT).show()
                     }
-                    9 -> {
+                    7 -> {
                         store.popupBlockEnabled = !store.popupBlockEnabled
                         Toast.makeText(this, "Pop-up Blocker ${if (store.popupBlockEnabled) "ON" else "OFF"}", Toast.LENGTH_SHORT).show()
                     }
-                    10 -> {
+                    8 -> {
                         store.backgroundPlayEnabled = !store.backgroundPlayEnabled
                         if (store.backgroundPlayEnabled) requestNotificationPermissionIfNeeded() else stopBackgroundService()
                         Toast.makeText(this, "Background Play ${if (store.backgroundPlayEnabled) "ON" else "OFF"}", Toast.LENGTH_SHORT).show()
                     }
-                    11 -> {
+                    9 -> {
                         store.desktopMode = !store.desktopMode
-                        Toast.makeText(this, "Desktop mode updated — open a new tab or reload", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            this,
+                            "Default Desktop Mode ${if (store.desktopMode) "ON" else "OFF"} (for new tabs)",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
-                    12 -> handleAppLockMenuAction()
-                    13 -> openExternalAppLockManager()
-                    14 -> showAddSiteDialog()
+                    10 -> handleAppLockMenuAction()
+                    11 -> openExternalAppLockManager()
+                    12 -> showAddSiteDialog()
                 }
             }
+            .setNegativeButton("Close", null)
             .show()
     }
 
@@ -2690,5 +2857,9 @@ class MainActivity : AppCompatActivity() {
         private const val HOLD_OPEN_TABS_MS = 350L
         private const val HOLD_VISUAL_DELAY_MS = 70L
         private const val KEY_SESSION_UNLOCKED = "session_unlocked"
+        private const val DESKTOP_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+        private const val DESKTOP_VIEWPORT_JS =
+            "(function(){try{var d=document,h=d.head||d.getElementsByTagName('head')[0];if(!h)return;var m=d.querySelector('meta[name=\"viewport\"]');if(!m){m=d.createElement('meta');m.name='viewport';h.appendChild(m);}var w=Math.max(window.screen&&window.screen.width?window.screen.width:360,320);var s=(w/1280).toFixed(3);m.setAttribute('content','width=1280, initial-scale='+s+', minimum-scale=0.1, maximum-scale=5.0, user-scalable=yes');}catch(e){}})();"
     }
 }
