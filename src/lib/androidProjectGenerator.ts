@@ -8,6 +8,9 @@ import tabManagerRaw from '../../android-project/app/src/main/java/com/turbobrow
 import faviconLoaderRaw from '../../android-project/app/src/main/java/com/turbobrowser/app/FaviconLoader.kt?raw';
 import browserStoreRaw from '../../android-project/app/src/main/java/com/turbobrowser/app/BrowserStore.kt?raw';
 import patternLockViewRaw from '../../android-project/app/src/main/java/com/turbobrowser/app/PatternLockView.kt?raw';
+import appLockPermissionsRaw from '../../android-project/app/src/main/java/com/turbobrowser/app/AppLockPermissions.kt?raw';
+import appLockServiceRaw from '../../android-project/app/src/main/java/com/turbobrowser/app/AppLockService.kt?raw';
+import appLockManagerDialogRaw from '../../android-project/app/src/main/java/com/turbobrowser/app/AppLockManagerDialog.kt?raw';
 import adBlockEngineRaw from '../../android-project/app/src/main/java/com/turbobrowser/app/AdBlockEngine.kt?raw';
 import backgroundWebViewRaw from '../../android-project/app/src/main/java/com/turbobrowser/app/BackgroundWebView.kt?raw';
 import backgroundPlayServiceRaw from '../../android-project/app/src/main/java/com/turbobrowser/app/BackgroundPlayService.kt?raw';
@@ -182,6 +185,27 @@ Package ID: \`${pkg}\`
       label: 'PatternLockView.kt',
       summary: 'Native 3x3 (9-dot) Pattern Lock canvas with midpoint auto-connect, haptics, and error shake.',
       content: applyPackage(patternLockViewRaw, pkg),
+    },
+    {
+      path: `android-project/app/src/main/java/${pkgPath}/AppLockPermissions.kt`,
+      language: 'kotlin',
+      label: 'AppLockPermissions.kt',
+      summary: 'Checks and directly opens real Android Usage Access, Overlay, and Battery Settings pages.',
+      content: applyPackage(appLockPermissionsRaw, pkg),
+    },
+    {
+      path: `android-project/app/src/main/java/${pkgPath}/AppLockService.kt`,
+      language: 'kotlin',
+      label: 'AppLockService.kt',
+      summary: 'Foreground App Lock watcher displaying 3x3 pattern overlay over locked external apps.',
+      content: applyPackage(appLockServiceRaw, pkg),
+    },
+    {
+      path: `android-project/app/src/main/java/${pkgPath}/AppLockManagerDialog.kt`,
+      language: 'kotlin',
+      label: 'AppLockManagerDialog.kt',
+      summary: 'Full-screen installed apps picker with live permission checklist and Settings deep-links.',
+      content: applyPackage(appLockManagerDialogRaw, pkg),
     },
     {
       path: 'android-project/app/src/main/res/layout/activity_main.xml',

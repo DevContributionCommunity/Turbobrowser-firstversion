@@ -32,7 +32,13 @@ const STORAGE_KEYS = {
   theme: 'turbobrowser.theme.v1',
   accountSeq: 'turbobrowser.accountSeq.v1',
   appLock: 'turbobrowser.appLock.v1',
+  extAppLock: 'turbobrowser.extAppLock.v1',
 };
+
+interface StoredExternalAppLock {
+  enabled: boolean;
+  lockedIds: string[];
+}
 
 interface StoredAppLock {
   enabled: boolean;
@@ -109,6 +115,9 @@ export default function App() {
   const [appLock, setAppLock] = useState<StoredAppLock>(() =>
     readStorage<StoredAppLock>(STORAGE_KEYS.appLock, { enabled: false, salt: '', hash: '' })
   );
+  const [extAppLock, setExtAppLock] = useState<StoredExternalAppLock>(() =>
+    readStorage<StoredExternalAppLock>(STORAGE_KEYS.extAppLock, { enabled: false, lockedIds: [] })
+  );
   const accountSeqRef = useRef<number>(readStorage<number>(STORAGE_KEYS.accountSeq, 2));
 
   const loadTimerRef = useRef<number | null>(null);
@@ -140,6 +149,31 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.appLock, JSON.stringify(appLock));
   }, [appLock]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.extAppLock, JSON.stringify(extAppLock));
+  }, [extAppLock]);
+
+  const handleToggleExtAppLock = () => {
+    if (!extAppLock.enabled && !(appLock.enabled && appLock.hash)) {
+      showToast('Set a 3×3 pattern lock first');
+      return false;
+    }
+    const next = !extAppLock.enabled;
+    setExtAppLock((prev) => ({ ...prev, enabled: next }));
+    showToast(next ? 'External App Lock ON (APK permissions required on phone)' : 'External App Lock paused');
+    return true;
+  };
+
+  const handleToggleLockedAppId = (appId: string) => {
+    setExtAppLock((prev) => {
+      const exists = prev.lockedIds.includes(appId);
+      const nextIds = exists
+        ? prev.lockedIds.filter((id) => id !== appId)
+        : [...prev.lockedIds, appId];
+      return { ...prev, lockedIds: nextIds };
+    });
+  };
 
   const handleSaveAppLockPattern = async (pattern: number[]) => {
     const salt = makeSaltHex();
@@ -659,6 +693,10 @@ export default function App() {
               onSaveAppLockPattern={handleSaveAppLockPattern}
               onVerifyAppLockPattern={handleVerifyAppLockPattern}
               onClearAppLockPattern={handleClearAppLockPattern}
+              extAppLockEnabled={extAppLock.enabled}
+              lockedAppIds={extAppLock.lockedIds}
+              onToggleExtAppLock={handleToggleExtAppLock}
+              onToggleLockedAppId={handleToggleLockedAppId}
             />
           </div>
 

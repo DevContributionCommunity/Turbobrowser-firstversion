@@ -111,6 +111,8 @@ class MainActivity : AppCompatActivity() {
     private var isLockOverlayOpen = false
     private var pendingPattern: List<Int>? = null
     private var isSessionUnlocked = false
+    private var appLockManagerDialog: AppLockManagerDialog? = null
+    private var pendingRefreshAppLock = false
 
     private val dockHoldShowRunnable = Runnable {
         if (!dockHoldActive || isRecentsOpen) return@Runnable
@@ -207,6 +209,7 @@ class MainActivity : AppCompatActivity() {
         if (store.appLockEnabled && store.hasAppLockPattern() && !isSessionUnlocked) {
             showLockOverlay(LockMode.UNLOCK)
         }
+        AppLockService.syncState(this, store)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -689,6 +692,17 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun openExternalAppLockManager() {
+        val manager = AppLockManagerDialog(
+            activity = this,
+            store = store,
+            onNeedPatternSetup = { showLockOverlay(LockMode.SET_PATTERN) },
+            onPermissionLaunch = { pendingRefreshAppLock = true }
+        )
+        appLockManagerDialog = manager
+        manager.show()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean(KEY_SESSION_UNLOCKED, isSessionUnlocked)
         super.onSaveInstanceState(outState)
@@ -697,6 +711,11 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         stopBackgroundService()
+        if (pendingRefreshAppLock) {
+            pendingRefreshAppLock = false
+            appLockManagerDialog?.takeIf { it.isShowing() }?.refreshPermissions()
+        }
+        AppLockService.syncState(this, store)
     }
 
     override fun onStop() {
@@ -1461,6 +1480,14 @@ class MainActivity : AppCompatActivity() {
         val bgStatus = if (store.backgroundPlayEnabled) "ON" else "OFF"
         val desktopStatus = if (store.desktopMode) "ON" else "OFF"
         val lockStatus = if (store.appLockEnabled && store.hasAppLockPattern()) "ON" else "OFF"
+        val lockedAppsCount = store.getLockedPackages().size
+        val extLockStatus = if (store.externalAppLockEnabled && lockedAppsCount > 0) {
+            "$lockedAppsCount ON"
+        } else if (lockedAppsCount > 0) {
+            "$lockedAppsCount paused"
+        } else {
+            "OFF"
+        }
 
         val options = arrayOf(
             "New Tab",
@@ -1476,6 +1503,7 @@ class MainActivity : AppCompatActivity() {
             "Background Play: $bgStatus",
             "Desktop Site: $desktopStatus",
             "App Lock (Pattern): $lockStatus",
+            "Lock Other Apps: $extLockStatus",
             "Add Website Shortcut"
         )
         AlertDialog.Builder(this)
@@ -1556,7 +1584,8 @@ class MainActivity : AppCompatActivity() {
                         Toast.makeText(this, "Desktop mode updated — open a new tab or reload", Toast.LENGTH_SHORT).show()
                     }
                     12 -> handleAppLockMenuAction()
-                    13 -> showAddSiteDialog()
+                    13 -> openExternalAppLockManager()
+                    14 -> showAddSiteDialog()
                 }
             }
             .show()

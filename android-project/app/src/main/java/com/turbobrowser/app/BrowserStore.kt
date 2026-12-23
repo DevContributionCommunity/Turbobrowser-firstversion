@@ -87,6 +87,43 @@ class BrowserStore(context: Context) {
         return Base64.encodeToString(digest, Base64.NO_WRAP)
     }
 
+    var externalAppLockEnabled: Boolean
+        get() = prefs.getBoolean("ext_app_lock_enabled", false)
+        set(value) = prefs.edit().putBoolean("ext_app_lock_enabled", value).apply()
+
+    fun getLockedPackages(): MutableSet<String> {
+        val raw = prefs.getString("locked_packages", null) ?: return mutableSetOf()
+        val set = mutableSetOf<String>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val pkg = arr.optString(i, "")
+                if (pkg.isNotBlank()) set.add(pkg)
+            }
+        } catch (_: Exception) {
+        }
+        return set
+    }
+
+    fun saveLockedPackages(packages: Set<String>) {
+        val arr = JSONArray()
+        packages.forEach { if (it.isNotBlank()) arr.put(it) }
+        prefs.edit().putString("locked_packages", arr.toString()).apply()
+    }
+
+    fun toggleLockedPackage(pkg: String): Boolean {
+        val set = getLockedPackages()
+        val nowLocked = if (set.contains(pkg)) {
+            set.remove(pkg)
+            false
+        } else {
+            set.add(pkg)
+            true
+        }
+        saveLockedPackages(set)
+        return nowLocked
+    }
+
     fun nextAccountNumber(): Int {
         val next = prefs.getInt("account_seq", 1) + 1
         prefs.edit().putInt("account_seq", next).apply()
