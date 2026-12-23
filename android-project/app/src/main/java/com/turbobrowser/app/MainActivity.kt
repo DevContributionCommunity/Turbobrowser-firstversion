@@ -89,6 +89,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var recentsTitle: TextView
     private lateinit var recentsRecyclerView: RecyclerView
     private lateinit var recentsAdapter: RecentsCarouselAdapter
+    private lateinit var recentsMiniStrip: RecyclerView
+    private lateinit var recentsMiniAdapter: RecentsMiniStripAdapter
+    private var focusedRecentsIndex = 0
     private lateinit var recentsCloseAllBtn: ImageButton
     private lateinit var recentsPrivateBtn: Button
     private lateinit var recentsNewTabBtn: Button
@@ -183,6 +186,7 @@ class MainActivity : AppCompatActivity() {
         recentsOverlay = findViewById(R.id.recentsOverlay)
         recentsTitle = findViewById(R.id.recentsTitle)
         recentsRecyclerView = findViewById(R.id.recentsRecyclerView)
+        recentsMiniStrip = findViewById(R.id.recentsMiniStrip)
         recentsCloseAllBtn = findViewById(R.id.btnRecentsCloseAll)
         recentsPrivateBtn = findViewById(R.id.btnRecentsPrivate)
         recentsNewTabBtn = findViewById(R.id.btnRecentsNewTab)
@@ -311,15 +315,50 @@ class MainActivity : AppCompatActivity() {
             onCloseTab = { index ->
                 tabManager.closeTab(index)
                 recentsTitle.text = "Open Tabs (${tabManager.tabs.size})"
+                focusedRecentsIndex = tabManager.activeIndex.coerceIn(0, (tabManager.tabs.size - 1).coerceAtLeast(0))
+                updateMiniStripPadding()
                 recentsAdapter.notifyDataSetChanged()
+                recentsMiniAdapter.notifyDataSetChanged()
                 syncUi()
             }
         )
         recentsRecyclerView.adapter = recentsAdapter
 
+        recentsMiniStrip.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        recentsMiniAdapter = RecentsMiniStripAdapter { index ->
+            if (index !in tabManager.tabs.indices) return@RecentsMiniStripAdapter
+            if (index == focusedRecentsIndex) {
+                val tab = tabManager.tabs.getOrNull(index)
+                tabManager.switchTo(index)
+                if (tab != null && tab.url.isNotBlank() && tab.url != "about:blank") {
+                    tab.showingHome = false
+                }
+                syncUi()
+                closeRecentsOverlay()
+            } else {
+                val prev = focusedRecentsIndex
+                focusedRecentsIndex = index
+                recentsMiniStrip.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                recentsMiniAdapter.notifyItemChanged(prev)
+                recentsMiniAdapter.notifyItemChanged(index)
+                recentsRecyclerView.smoothScrollToPosition(index)
+                recentsMiniStrip.smoothScrollToPosition(index)
+            }
+        }
+        recentsMiniStrip.adapter = recentsMiniAdapter
+
         recentsRecyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                 applyCarouselScale(recyclerView)
+                val snapped = snapHelper.findSnapView(layoutManager)
+                val pos = if (snapped != null) layoutManager.getPosition(snapped) else RecyclerView.NO_POSITION
+                if (pos != RecyclerView.NO_POSITION && pos != focusedRecentsIndex) {
+                    val prev = focusedRecentsIndex
+                    focusedRecentsIndex = pos
+                    recentsMiniAdapter.notifyItemChanged(prev)
+                    recentsMiniAdapter.notifyItemChanged(pos)
+                    recentsMiniStrip.smoothScrollToPosition(pos)
+                }
             }
         })
 
@@ -523,17 +562,28 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateMiniStripPadding() {
+        val screenW = resources.displayMetrics.widthPixels
+        val totalW = tabManager.tabs.size * dp(55)
+        val sidePad = ((screenW - totalW) / 2).coerceAtLeast(dp(16))
+        recentsMiniStrip.setPadding(sidePad, 0, sidePad, 0)
+    }
+
     private fun openRecentsOverlay() {
         tabManager.captureActiveSnapshot()
         recentsTitle.text = "Open Tabs (${tabManager.tabs.size})"
+        val target = tabManager.activeIndex.coerceIn(0, (tabManager.tabs.size - 1).coerceAtLeast(0))
+        focusedRecentsIndex = target
+        updateMiniStripPadding()
         recentsAdapter.notifyDataSetChanged()
+        recentsMiniAdapter.notifyDataSetChanged()
         recentsOverlay.alpha = 0f
         recentsOverlay.visibility = View.VISIBLE
         recentsOverlay.animate().alpha(1f).setDuration(170).start()
         isRecentsOpen = true
 
-        val target = tabManager.activeIndex.coerceAtLeast(0)
         recentsRecyclerView.scrollToPosition(target)
+        recentsMiniStrip.scrollToPosition(target)
         recentsRecyclerView.post {
             applyCarouselScale(recentsRecyclerView)
         }
@@ -2466,6 +2516,166 @@ class MainActivity : AppCompatActivity() {
 
             holder.previewFrame.setOnTouchListener(swipeTouchListener)
             holder.titleView.setOnTouchListener(swipeTouchListener)
+        }
+    }
+
+    // Compact Mini-Thumbnail Filmstrip Adapter below the Big Tab Carousel
+    private inner class RecentsMiniStripAdapter(
+        private val onMiniTap: (Int) -> Unit
+    ) : RecyclerView.Adapter<RecentsMiniStripAdapter.MiniHolder>() {
+
+        inner class MiniHolder(
+            val card: FrameLayout,
+            val previewImg: ImageView,
+            val iconBg: FrameLayout,
+            val iconImg: ImageView,
+            val iconText: TextView,
+            val badgeDot: View
+        ) : RecyclerView.ViewHolder(card)
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): MiniHolder {
+            val card = FrameLayout(parent.context).apply {
+                clipToOutline = true
+                isClickable = true
+                isFocusable = true
+                layoutParams = RecyclerView.LayoutParams(dp(48), dp(66)).apply {
+                    marginEnd = dp(7)
+                    topMargin = dp(6)
+                    bottomMargin = dp(6)
+                }
+            }
+
+            val iconBg = FrameLayout(parent.context).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            }
+
+            val iconText = TextView(parent.context).apply {
+                gravity = Gravity.CENTER
+                textSize = 14f
+                setTextColor(Color.WHITE)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            }
+
+            val iconImg = ImageView(parent.context).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(dp(11), dp(18), dp(11), dp(18))
+                visibility = View.GONE
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            }
+
+            iconBg.addView(iconText)
+            iconBg.addView(iconImg)
+
+            val previewImg = ImageView(parent.context).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                visibility = View.GONE
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            }
+
+            val badgeDot = View(parent.context).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(8), dp(8)).apply {
+                    gravity = Gravity.TOP or Gravity.END
+                    topMargin = dp(4)
+                    marginEnd = dp(4)
+                }
+                visibility = View.GONE
+            }
+
+            card.addView(iconBg)
+            card.addView(previewImg)
+            card.addView(badgeDot)
+            return MiniHolder(card, previewImg, iconBg, iconImg, iconText, badgeDot)
+        }
+
+        override fun getItemCount(): Int = tabManager.tabs.size
+
+        override fun onBindViewHolder(holder: MiniHolder, position: Int) {
+            val tab = tabManager.tabs[position]
+            val isFocused = position == focusedRecentsIndex
+            val hasSite = tab.url.isNotBlank() && tab.url != "about:blank"
+            val isSeparateProfile = !tab.isIncognito && safeProfileName(tab.profileId) != "default"
+            val accentColor = when {
+                tab.isIncognito -> ContextCompat.getColor(this@MainActivity, R.color.tb_incognito)
+                isSeparateProfile -> profileColorFor(tab.profileId)
+                else -> ContextCompat.getColor(this@MainActivity, R.color.tb_accent)
+            }
+            val brandColor = when {
+                tab.isIncognito -> ContextCompat.getColor(this@MainActivity, R.color.tb_incognito)
+                hasSite -> FaviconLoader.brandColorFor(tab.url)
+                else -> Color.parseColor("#1E293B")
+            }
+
+            holder.card.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(11).toFloat()
+                setColor(brandColor)
+                setStroke(
+                    dp(if (isFocused) 2 else 1),
+                    if (isFocused) accentColor else Color.parseColor("#475569")
+                )
+            }
+            holder.card.alpha = if (isFocused) 1f else 0.60f
+            holder.card.scaleX = if (isFocused) 1.07f else 0.94f
+            holder.card.scaleY = if (isFocused) 1.07f else 0.94f
+
+            val bmp = tab.previewBitmap
+            if (bmp != null && !bmp.isRecycled && hasSite) {
+                holder.previewImg.setImageBitmap(bmp)
+                holder.previewImg.visibility = View.VISIBLE
+                holder.iconBg.visibility = View.GONE
+            } else {
+                holder.previewImg.setImageDrawable(null)
+                holder.previewImg.visibility = View.GONE
+                holder.iconBg.visibility = View.VISIBLE
+                val safeTitle = if (tab.title == "about:blank" || tab.title.isBlank()) {
+                    if (hasSite) FaviconLoader.hostOf(tab.url) else if (tab.isIncognito) "P" else "H"
+                } else tab.title
+                holder.iconText.text = when {
+                    tab.isIncognito -> "P"
+                    else -> safeTitle.trim().firstOrNull()?.uppercase() ?: "T"
+                }
+                val knownIcon = tab.faviconBitmap ?: FaviconLoader.getCached(tab.url)
+                if (knownIcon != null && !knownIcon.isRecycled && hasSite) {
+                    holder.iconBg.setBackgroundColor(Color.parseColor("#0F172A"))
+                    holder.iconImg.setImageBitmap(knownIcon)
+                    holder.iconImg.visibility = View.VISIBLE
+                    holder.iconText.visibility = View.GONE
+                } else {
+                    holder.iconBg.setBackgroundColor(brandColor)
+                    holder.iconImg.setImageDrawable(null)
+                    holder.iconImg.visibility = View.GONE
+                    holder.iconText.visibility = View.VISIBLE
+                }
+            }
+
+            if (tab.isIncognito || isSeparateProfile) {
+                holder.badgeDot.visibility = View.VISIBLE
+                holder.badgeDot.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(accentColor)
+                    setStroke(dp(1), Color.parseColor("#0F172A"))
+                }
+            } else {
+                holder.badgeDot.visibility = View.GONE
+            }
+
+            holder.card.setOnClickListener {
+                val pos = holder.bindingAdapterPosition
+                if (pos != RecyclerView.NO_POSITION) onMiniTap(pos)
+            }
         }
     }
 

@@ -219,6 +219,8 @@ export function MobileBrowserFrame({
   const dockDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const addressInputRef = useRef<HTMLInputElement | null>(null);
   const carouselRef = useRef<HTMLDivElement | null>(null);
+  const miniStripRef = useRef<HTMLDivElement | null>(null);
+  const [focusedTabId, setFocusedTabId] = useState<string>(activeTab.id);
   const cardDragRef = useRef<{
     tabId: string;
     startX: number;
@@ -233,15 +235,69 @@ export function MobileBrowserFrame({
   const isCurrentBookmarked = hasUrl && bookmarks.some((b) => b.url === activeTab.url);
 
   useEffect(() => {
-    if (sheet === 'tabs' && carouselRef.current) {
-      const targetEl = carouselRef.current.querySelector<HTMLElement>(
-        `[data-tab-card="${activeTab.id}"]`
-      );
-      if (targetEl) {
-        targetEl.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    if (sheet === 'tabs') {
+      setFocusedTabId(activeTab.id);
+      if (carouselRef.current) {
+        const targetEl = carouselRef.current.querySelector<HTMLElement>(
+          `[data-tab-card="${activeTab.id}"]`
+        );
+        if (targetEl) {
+          targetEl.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+        }
+      }
+      if (miniStripRef.current) {
+        const miniEl = miniStripRef.current.querySelector<HTMLElement>(
+          `[data-mini-tab="${activeTab.id}"]`
+        );
+        if (miniEl) {
+          miniEl.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+        }
       }
     }
   }, [sheet, activeTab.id]);
+
+  useEffect(() => {
+    if (tabs.length > 0 && !tabs.some((t) => t.id === focusedTabId)) {
+      setFocusedTabId(activeTab.id);
+    }
+  }, [tabs, focusedTabId, activeTab.id]);
+
+  const handleCarouselScroll = () => {
+    const container = carouselRef.current;
+    if (!container) return;
+    const center = container.scrollLeft + container.clientWidth / 2;
+    const cards = Array.from(container.querySelectorAll<HTMLElement>('[data-tab-card]'));
+    let closestId: string | null = null;
+    let closestDist = Infinity;
+    for (const card of cards) {
+      const cardCenter = card.offsetLeft + card.offsetWidth / 2;
+      const dist = Math.abs(cardCenter - center);
+      if (dist < closestDist) {
+        closestDist = dist;
+        closestId = card.dataset.tabCard || null;
+      }
+    }
+    if (closestId && closestId !== focusedTabId) {
+      setFocusedTabId(closestId);
+      const miniEl = miniStripRef.current?.querySelector<HTMLElement>(
+        `[data-mini-tab="${closestId}"]`
+      );
+      miniEl?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+  };
+
+  const handleMiniTabClick = (tabId: string) => {
+    if (tabId === focusedTabId) {
+      onSwitchTab(tabId);
+      setSheet('none');
+      return;
+    }
+    setFocusedTabId(tabId);
+    const bigCard = carouselRef.current?.querySelector<HTMLElement>(`[data-tab-card="${tabId}"]`);
+    bigCard?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    const miniCard = miniStripRef.current?.querySelector<HTMLElement>(`[data-mini-tab="${tabId}"]`);
+    miniCard?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  };
 
   const clearHoldTimer = () => {
     if (holdTimerRef.current) {
@@ -879,7 +935,7 @@ export function MobileBrowserFrame({
                 <h3 className="font-display text-base font-bold text-white tabular-nums">
                   Open Tabs ({tabs.length})
                 </h3>
-                <p className="text-[11px] text-slate-400">Swipe up to close a tab</p>
+                <p className="text-[11px] text-slate-400">Swipe up to close · Tap mini screens to jump</p>
               </div>
               <button
                 type="button"
@@ -893,7 +949,8 @@ export function MobileBrowserFrame({
 
             <div
               ref={carouselRef}
-              className="flex flex-1 snap-x snap-mandatory items-center gap-4 overflow-x-auto px-11 py-4"
+              onScroll={handleCarouselScroll}
+              className="no-scrollbar flex flex-1 snap-x snap-mandatory items-center gap-4 overflow-x-auto px-11 py-3"
             >
               {tabs.map((tab) => {
                 const isActive = tab.id === activeTab.id;
@@ -1086,7 +1143,77 @@ export function MobileBrowserFrame({
               })}
             </div>
 
-            <div className="flex items-center justify-center gap-5 px-6 pt-2">
+            {/* Synchronized Mini-Screen Quick-Scrub Filmstrip */}
+            <div
+              ref={miniStripRef}
+              className="no-scrollbar overflow-x-auto px-5 py-2"
+            >
+              <div className="mx-auto flex w-max items-center gap-2">
+                {tabs.map((tab) => {
+                  const isFocused = tab.id === focusedTabId;
+                  const isSeparateProfile = !tab.isIncognito && Boolean(tab.profileId && tab.profileId !== 'default');
+                  const badgeColor = tab.isIncognito
+                    ? '#7C3AED'
+                    : isSeparateProfile
+                      ? getProfileColor(tab.profileId)
+                      : config.accentColor;
+
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      data-mini-tab={tab.id}
+                      onClick={() => handleMiniTabClick(tab.id)}
+                      aria-label={`Jump to ${tab.title}`}
+                      title={tab.title}
+                      style={{
+                        borderColor: isFocused ? badgeColor : 'rgba(148,163,184,0.3)',
+                        boxShadow: isFocused ? `0 0 12px ${badgeColor}55` : undefined,
+                      }}
+                      className={`relative flex h-[64px] w-[46px] shrink-0 flex-col overflow-hidden rounded-[11px] border-2 bg-[#131A26] transition-all duration-150 ${
+                        isFocused ? 'scale-105 opacity-100' : 'scale-95 opacity-60 hover:opacity-90'
+                      }`}
+                    >
+                      <div className="h-2 w-full shrink-0 bg-[#0B0F17]" />
+                      <div className="flex flex-1 flex-col items-center justify-center gap-1 p-1">
+                        {tab.isIncognito ? (
+                          <EyeOff className="h-3.5 w-3.5 text-violet-300" />
+                        ) : tab.url ? (
+                          <SiteIcon
+                            name={deriveTitleFromUrl(tab.url)}
+                            url={tab.url}
+                            fallbackColor={badgeColor}
+                            className="h-5 w-5 rounded-md [&>svg]:h-3 [&>svg]:w-3 [&>span]:text-[9px]"
+                          />
+                        ) : (
+                          <div className="grid w-full grid-cols-2 gap-0.5 px-0.5">
+                            <span className="h-2 rounded-[2px] bg-slate-600/70" />
+                            <span className="h-2 rounded-[2px] bg-slate-600/50" />
+                            <span className="h-2 rounded-[2px] bg-slate-600/50" />
+                            <span className="h-2 rounded-[2px] bg-slate-600/70" />
+                          </div>
+                        )}
+                        {tab.url && (
+                          <div className="w-full space-y-0.5 px-0.5 pt-0.5">
+                            <div className="h-[2px] w-full rounded bg-slate-700" />
+                            <div className="h-[2px] w-2/3 rounded bg-slate-700/80" />
+                          </div>
+                        )}
+                      </div>
+                      {(tab.isIncognito || isSeparateProfile) && (
+                        <span
+                          aria-hidden="true"
+                          style={{ backgroundColor: badgeColor }}
+                          className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full ring-1 ring-[#0B0F17]"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-center gap-5 px-6 pt-1">
               <button
                 type="button"
                 onClick={() => {

@@ -302,8 +302,8 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:orientation="vertical"
-            android:paddingTop="34dp"
-            android:paddingBottom="28dp">
+            android:paddingTop="28dp"
+            android:paddingBottom="22dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -332,7 +332,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Swipe up to close a tab"
+                        android:text="Swipe up to close · Tap mini screens to jump"
                         android:textColor="#94A3B8"
                         android:textSize="11.5sp" />
                 </LinearLayout>
@@ -353,15 +353,26 @@
                 android:id="@+id/recentsRecyclerView"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="8dp"
                 android:layout_weight="1"
                 android:clipToPadding="false"
                 android:overScrollMode="never" />
 
+            <!-- Synchronized Mini-Screen Quick-Scrub Filmstrip (Shows many tabs at once for super-fast switching) -->
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/recentsMiniStrip"
+                android:layout_width="match_parent"
+                android:layout_height="78dp"
+                android:layout_marginTop="8dp"
+                android:clipToPadding="false"
+                android:overScrollMode="never"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp" />
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="10dp"
                 android:gravity="center"
                 android:orientation="horizontal"
                 android:paddingStart="24dp"
