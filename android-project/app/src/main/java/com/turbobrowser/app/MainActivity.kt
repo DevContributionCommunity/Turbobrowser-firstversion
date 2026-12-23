@@ -68,11 +68,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webViewContainer: FrameLayout
     private lateinit var homeScreen: View
     private lateinit var quickSitesContainer: LinearLayout
+    private lateinit var recentSection: LinearLayout
+    private lateinit var recentSectionTitle: TextView
+    private lateinit var recentSitesContainer: LinearLayout
     private lateinit var bottomDockOuter: LinearLayout
     private lateinit var bottomBar: LinearLayout
     private lateinit var btnTabs: Button
     private lateinit var dockHoldProgress: View
-    private lateinit var dockHoldHint: TextView
 
     // Recent-Apps Style Horizontal Tab Carousel
     private lateinit var recentsOverlay: FrameLayout
@@ -90,15 +92,11 @@ class MainActivity : AppCompatActivity() {
     private var dockDownRawX = 0f
     private var dockDownRawY = 0f
     private var dockDownTime = 0L
-    private var dockHoldSecondsLeft = 4
     private val dockLocation = IntArray(2)
     private val dockRect = android.graphics.Rect()
 
     private val dockHoldShowRunnable = Runnable {
         if (!dockHoldActive || isRecentsOpen) return@Runnable
-        dockHoldSecondsLeft = 4
-        dockHoldHint.text = "Hold for tabs · ${dockHoldSecondsLeft}s"
-        dockHoldHint.visibility = View.VISIBLE
         dockHoldProgress.pivotX = 0f
         dockHoldProgress.scaleX = 0f
         dockHoldProgress.alpha = 1f
@@ -109,25 +107,12 @@ class MainActivity : AppCompatActivity() {
             .start()
     }
 
-    private val dockCountdownRunnable = object : Runnable {
-        override fun run() {
-            if (!dockHoldActive || isRecentsOpen) return
-            dockHoldSecondsLeft = (dockHoldSecondsLeft - 1).coerceAtLeast(1)
-            dockHoldHint.text = "Hold for tabs · ${dockHoldSecondsLeft}s"
-            if (dockHoldSecondsLeft > 1) {
-                uiHandler.postDelayed(this, 1000L)
-            }
-        }
-    }
-
     private val dockHoldTriggerRunnable = Runnable {
         if (!dockHoldActive || isRecentsOpen) return@Runnable
         dockHoldTriggered = true
         dockHoldActive = false
         dockSwipeCandidate = false
         uiHandler.removeCallbacks(dockHoldShowRunnable)
-        uiHandler.removeCallbacks(dockCountdownRunnable)
-        dockHoldHint.visibility = View.GONE
         dockHoldProgress.animate().cancel()
         dockHoldProgress.alpha = 0f
         dockHoldProgress.scaleX = 0f
@@ -164,11 +149,13 @@ class MainActivity : AppCompatActivity() {
         webViewContainer = findViewById(R.id.webViewContainer)
         homeScreen = findViewById(R.id.homeScreen)
         quickSitesContainer = findViewById(R.id.quickSitesContainer)
+        recentSection = findViewById(R.id.recentSection)
+        recentSectionTitle = findViewById(R.id.recentSectionTitle)
+        recentSitesContainer = findViewById(R.id.recentSitesContainer)
         bottomDockOuter = findViewById(R.id.bottomDockOuter)
         bottomBar = findViewById(R.id.bottomBar)
         btnTabs = findViewById(R.id.btnTabs)
         dockHoldProgress = findViewById(R.id.dockHoldProgress)
-        dockHoldHint = findViewById(R.id.dockHoldHint)
 
         recentsOverlay = findViewById(R.id.recentsOverlay)
         recentsTitle = findViewById(R.id.recentsTitle)
@@ -222,7 +209,7 @@ class MainActivity : AppCompatActivity() {
 
         btnTabs.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(9).toFloat()
+            cornerRadius = dp(8).toFloat()
             setColor(Color.TRANSPARENT)
             setStroke(dp(2), ContextCompat.getColor(this@MainActivity, R.color.tb_text_primary))
         }
@@ -244,13 +231,6 @@ class MainActivity : AppCompatActivity() {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(24).toFloat()
             setColor(accentColor)
-        }
-
-        dockHoldHint.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(16).toFloat()
-            setColor(Color.parseColor("#E6131A26"))
-            setStroke(dp(1), Color.parseColor("#5538BDF8"))
         }
 
         dockHoldProgress.background = GradientDrawable().apply {
@@ -378,16 +358,13 @@ class MainActivity : AppCompatActivity() {
         dockDownRawY = rawY
         dockDownTime = downTime
         uiHandler.postDelayed(dockHoldShowRunnable, HOLD_VISUAL_DELAY_MS)
-        uiHandler.postDelayed(dockCountdownRunnable, 1000L)
         uiHandler.postDelayed(dockHoldTriggerRunnable, HOLD_OPEN_TABS_MS)
     }
 
     private fun cancelDockHold() {
         dockHoldActive = false
         uiHandler.removeCallbacks(dockHoldShowRunnable)
-        uiHandler.removeCallbacks(dockCountdownRunnable)
         uiHandler.removeCallbacks(dockHoldTriggerRunnable)
-        if (::dockHoldHint.isInitialized) dockHoldHint.visibility = View.GONE
         if (::dockHoldProgress.isInitialized) {
             dockHoldProgress.animate().cancel()
             dockHoldProgress.alpha = 0f
@@ -757,7 +734,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<ImageButton>(R.id.btnMenu).setOnClickListener { showBrowserMenu() }
-        findViewById<Button>(R.id.btnAddSite).setOnClickListener { showAddSiteDialog() }
 
         urlInput.setOnEditorActionListener { _, actionId, event ->
             val isGo = actionId == EditorInfo.IME_ACTION_GO ||
@@ -832,6 +808,9 @@ class MainActivity : AppCompatActivity() {
             if (active?.isIncognito == true) Color.parseColor("#2E1065")
             else ContextCompat.getColor(this, R.color.tb_surface)
         )
+        if (!showWeb) {
+            renderRecentEntries()
+        }
     }
 
     private fun renderQuickSites() {
@@ -839,39 +818,202 @@ class MainActivity : AppCompatActivity() {
         val sites = store.getQuickSites()
         val surfaceColor = ContextCompat.getColor(this, R.color.tb_surface)
         val borderColor = ContextCompat.getColor(this, R.color.tb_border)
+        val textColor = ContextCompat.getColor(this, R.color.tb_text_primary)
 
-        for (site in sites) {
-            val row = LinearLayout(this).apply {
+        // Build clean 4-column modern Speed Dial squircle grid + trailing "+ Add" tile
+        val totalCells = sites.size + 1
+        val cols = 4
+        val rows = (totalCells + cols - 1) / cols
+
+        for (r in 0 until rows) {
+            val rowLayout = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(18) }
+            }
+
+            for (c in 0 until cols) {
+                val index = r * cols + c
+                val cell = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    setPadding(dp(4), dp(2), dp(4), dp(2))
+                }
+
+                if (index < sites.size) {
+                    val site = sites[index]
+                    cell.isClickable = true
+                    cell.isFocusable = true
+                    cell.setOnClickListener { navigateActiveTab(site.url) }
+                    cell.setOnLongClickListener {
+                        cell.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        AlertDialog.Builder(this)
+                            .setTitle("Remove shortcut?")
+                            .setMessage("Remove ${site.name} from Speed Dial?")
+                            .setPositiveButton("Remove") { _, _ ->
+                                val updated = store.getQuickSites().filterNot { it.id == site.id }
+                                store.saveQuickSites(updated)
+                                renderQuickSites()
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                        true
+                    }
+
+                    val iconFrame = FrameLayout(this).apply {
+                        clipToOutline = true
+                        elevation = dp(2).toFloat()
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.RECTANGLE
+                            cornerRadius = dp(18).toFloat()
+                            setColor(FaviconLoader.brandColorFor(site.url.ifBlank { site.name }))
+                            setStroke(dp(1), Color.parseColor("#22FFFFFF"))
+                        }
+                        layoutParams = LinearLayout.LayoutParams(dp(58), dp(58))
+                    }
+
+                    val letterFallback = TextView(this).apply {
+                        text = site.name.trim().firstOrNull()?.uppercase() ?: "W"
+                        textSize = 20f
+                        gravity = Gravity.CENTER
+                        setTextColor(Color.WHITE)
+                        setTypeface(typeface, android.graphics.Typeface.BOLD)
+                        layoutParams = FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT,
+                            FrameLayout.LayoutParams.MATCH_PARENT
+                        )
+                    }
+
+                    val faviconView = ImageView(this).apply {
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        setPadding(dp(10), dp(10), dp(10), dp(10))
+                        visibility = View.GONE
+                        layoutParams = FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT,
+                            FrameLayout.LayoutParams.MATCH_PARENT
+                        )
+                    }
+
+                    iconFrame.addView(letterFallback)
+                    iconFrame.addView(faviconView)
+
+                    FaviconLoader.loadInto(site.url, faviconView) {
+                        iconFrame.background = GradientDrawable().apply {
+                            shape = GradientDrawable.RECTANGLE
+                            cornerRadius = dp(18).toFloat()
+                            setColor(Color.WHITE)
+                            setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+                        }
+                        letterFallback.visibility = View.GONE
+                        faviconView.visibility = View.VISIBLE
+                    }
+
+                    val label = TextView(this).apply {
+                        text = site.name
+                        textSize = 11.5f
+                        gravity = Gravity.CENTER
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        setTextColor(Color.parseColor("#CBD5E1"))
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { topMargin = dp(7) }
+                    }
+
+                    cell.addView(iconFrame)
+                    cell.addView(label)
+                } else if (index == sites.size) {
+                    // Clean "+ Add" dashed squircle tile right inside the grid
+                    cell.setOnClickListener { showAddSiteDialog() }
+                    val addFrame = FrameLayout(this).apply {
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.RECTANGLE
+                            cornerRadius = dp(18).toFloat()
+                            setColor(surfaceColor)
+                            setStroke(dp(1), borderColor, dp(5).toFloat(), dp(4).toFloat())
+                        }
+                        layoutParams = LinearLayout.LayoutParams(dp(58), dp(58))
+                    }
+                    val plusIcon = ImageView(this).apply {
+                        setImageResource(R.drawable.ic_nav_plus)
+                        setColorFilter(ContextCompat.getColor(this@MainActivity, R.color.tb_text_secondary))
+                        layoutParams = FrameLayout.LayoutParams(dp(22), dp(22)).apply {
+                            gravity = Gravity.CENTER
+                        }
+                    }
+                    addFrame.addView(plusIcon)
+
+                    val addLabel = TextView(this).apply {
+                        text = "Add"
+                        textSize = 11.5f
+                        gravity = Gravity.CENTER
+                        setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tb_text_secondary))
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { topMargin = dp(7) }
+                    }
+                    cell.addView(addFrame)
+                    cell.addView(addLabel)
+                }
+                rowLayout.addView(cell)
+            }
+            quickSitesContainer.addView(rowLayout)
+        }
+        renderRecentEntries()
+    }
+
+    private fun renderRecentEntries() {
+        val bookmarks = store.getBookmarks()
+        val entries = if (bookmarks.isNotEmpty()) bookmarks else store.getHistory()
+        if (entries.isEmpty()) {
+            recentSection.visibility = View.GONE
+            return
+        }
+        recentSection.visibility = View.VISIBLE
+        recentSectionTitle.text = if (bookmarks.isNotEmpty()) "Bookmarks" else "Recently Visited"
+        recentSitesContainer.removeAllViews()
+
+        val surfaceColor = ContextCompat.getColor(this, R.color.tb_surface)
+        val borderColor = ContextCompat.getColor(this, R.color.tb_border)
+        val textPrimary = ContextCompat.getColor(this, R.color.tb_text_primary)
+        val textSecondary = ContextCompat.getColor(this, R.color.tb_text_secondary)
+
+        entries.take(4).forEach { entry ->
+            val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(18).toFloat()
+                    cornerRadius = dp(16).toFloat()
                     setColor(surfaceColor)
                     setStroke(dp(1), borderColor)
                 }
-                setPadding(dp(14), dp(12), dp(12), dp(12))
+                setPadding(dp(12), dp(10), dp(14), dp(10))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(10) }
-                setOnClickListener { navigateActiveTab(site.url) }
+                ).apply { bottomMargin = dp(8) }
+                setOnClickListener { navigateActiveTab(entry.url) }
             }
 
-            // Rounded icon tile: shows crisp brand color immediately + loads real website favicon!
-            val iconFrame = FrameLayout(this).apply {
+            val iconBox = FrameLayout(this).apply {
                 clipToOutline = true
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(12).toFloat()
-                    setColor(FaviconLoader.brandColorFor(site.url.ifBlank { site.name }))
+                    cornerRadius = dp(10).toFloat()
+                    setColor(FaviconLoader.brandColorFor(entry.url))
                 }
-                layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
+                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
             }
 
-            val letterFallback = TextView(this).apply {
-                text = site.name.trim().firstOrNull()?.uppercase() ?: "W"
-                textSize = 16f
+            val letter = TextView(this).apply {
+                text = entry.title.trim().firstOrNull()?.uppercase() ?: "W"
+                textSize = 13f
                 gravity = Gravity.CENTER
                 setTextColor(Color.WHITE)
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -881,65 +1023,52 @@ class MainActivity : AppCompatActivity() {
                 )
             }
 
-            val faviconView = ImageView(this).apply {
+            val img = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
-                setPadding(dp(6), dp(6), dp(6), dp(6))
+                setPadding(dp(5), dp(5), dp(5), dp(5))
                 visibility = View.GONE
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT
                 )
             }
-
-            iconFrame.addView(letterFallback)
-            iconFrame.addView(faviconView)
-
-            FaviconLoader.loadInto(site.url, faviconView) {
-                iconFrame.background = GradientDrawable().apply {
+            iconBox.addView(letter)
+            iconBox.addView(img)
+            FaviconLoader.loadInto(entry.url, img) {
+                iconBox.background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(12).toFloat()
+                    cornerRadius = dp(10).toFloat()
                     setColor(Color.WHITE)
                 }
-                letterFallback.visibility = View.GONE
-                faviconView.visibility = View.VISIBLE
+                letter.visibility = View.GONE
+                img.visibility = View.VISIBLE
             }
 
-            val textStack = LinearLayout(this).apply {
+            val stack = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginStart = dp(14)
-                    marginEnd = dp(8)
+                    marginStart = dp(12)
                 }
             }
-            textStack.addView(TextView(this).apply {
-                text = site.name
-                textSize = 15f
+            stack.addView(TextView(this).apply {
+                text = entry.title
+                textSize = 13.5f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tb_text_primary))
+                setTextColor(textPrimary)
             })
-            textStack.addView(TextView(this).apply {
-                text = FaviconLoader.hostOf(site.url).ifBlank { site.url }
-                textSize = 12f
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tb_text_secondary))
+            stack.addView(TextView(this).apply {
+                text = FaviconLoader.hostOf(entry.url).ifBlank { entry.url }
+                textSize = 11.5f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(textSecondary)
             })
 
-            val deleteBtn = ImageButton(this).apply {
-                setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
-                setColorFilter(ContextCompat.getColor(this@MainActivity, R.color.tb_text_secondary))
-                background = null
-                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
-                contentDescription = "Remove ${site.name}"
-                setOnClickListener {
-                    val updated = store.getQuickSites().filterNot { it.id == site.id }
-                    store.saveQuickSites(updated)
-                    renderQuickSites()
-                }
-            }
-
-            row.addView(iconFrame)
-            row.addView(textStack)
-            row.addView(deleteBtn)
-            quickSitesContainer.addView(row)
+            card.addView(iconBox)
+            card.addView(stack)
+            recentSitesContainer.addView(card)
         }
     }
 
@@ -1168,8 +1297,10 @@ class MainActivity : AppCompatActivity() {
             }
 
             val closeBtn = ImageButton(parent.context).apply {
-                setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
+                setImageResource(R.drawable.ic_nav_close)
                 setColorFilter(Color.parseColor("#CBD5E1"))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(dp(9), dp(9), dp(9), dp(9))
                 background = null
                 layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
                 contentDescription = "Close tab"
@@ -1472,7 +1603,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val REQUEST_NOTIFICATIONS = 2001
-        private const val HOLD_OPEN_TABS_MS = 4000L
+        private const val HOLD_OPEN_TABS_MS = 1000L
         private const val HOLD_VISUAL_DELAY_MS = 120L
     }
 }

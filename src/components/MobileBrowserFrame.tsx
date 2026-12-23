@@ -101,7 +101,6 @@ export function MobileBrowserFrame({
   const [newSiteUrl, setNewSiteUrl] = useState('');
   const [logoFailed, setLogoFailed] = useState(false);
   const [isHoldingTabs, setIsHoldingTabs] = useState(false);
-  const [holdSecondsLeft, setHoldSecondsLeft] = useState(4);
   const [showHoldIndicator, setShowHoldIndicator] = useState(false);
   const [dragTabId, setDragTabId] = useState<string | null>(null);
   const [dragOffsetY, setDragOffsetY] = useState(0);
@@ -109,7 +108,6 @@ export function MobileBrowserFrame({
 
   const holdTimerRef = useRef<number | null>(null);
   const holdShowTimerRef = useRef<number | null>(null);
-  const holdIntervalRef = useRef<number | null>(null);
   const holdTriggeredRef = useRef(false);
   const dockDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const addressInputRef = useRef<HTMLInputElement | null>(null);
@@ -147,13 +145,8 @@ export function MobileBrowserFrame({
       window.clearTimeout(holdShowTimerRef.current);
       holdShowTimerRef.current = null;
     }
-    if (holdIntervalRef.current) {
-      window.clearInterval(holdIntervalRef.current);
-      holdIntervalRef.current = null;
-    }
     setIsHoldingTabs(false);
     setShowHoldIndicator(false);
-    setHoldSecondsLeft(4);
   };
 
   useEffect(() => {
@@ -167,17 +160,10 @@ export function MobileBrowserFrame({
     holdTriggeredRef.current = false;
     dockDownPosRef.current = { x: e.clientX, y: e.clientY };
     setIsHoldingTabs(true);
-    setHoldSecondsLeft(4);
 
     holdShowTimerRef.current = window.setTimeout(() => {
       setShowHoldIndicator(true);
     }, 120);
-
-    let remaining = 4;
-    holdIntervalRef.current = window.setInterval(() => {
-      remaining = Math.max(1, remaining - 1);
-      setHoldSecondsLeft(remaining);
-    }, 1000);
 
     holdTimerRef.current = window.setTimeout(() => {
       holdTriggeredRef.current = true;
@@ -185,7 +171,7 @@ export function MobileBrowserFrame({
       addressInputRef.current?.blur();
       setIsEditingAddress(false);
       setSheet('tabs');
-    }, 4000);
+    }, 1000);
   };
 
   const handleDockPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -345,53 +331,41 @@ export function MobileBrowserFrame({
             /* Fresh Modern Minimal Home */
             <div className="flex h-full flex-col justify-between gap-6">
               <div className="space-y-6">
-                {/* Clean Brand Row */}
-                <div className="flex items-center justify-between pt-2">
-                  <div className="flex items-center gap-3">
-                    <div className="h-11 w-11 overflow-hidden rounded-2xl shadow-md shadow-blue-950/20">
-                      {!logoFailed ? (
-                        <img
-                          src={LOGO_SRC}
-                          alt={`${config.appName} logo`}
-                          referrerPolicy="no-referrer"
-                          onError={() => setLogoFailed(true)}
-                          className="h-full w-full scale-[1.2] object-cover"
-                        />
-                      ) : (
-                        <div
-                          className="flex h-full w-full items-center justify-center font-display text-lg font-bold text-white"
-                          style={accentBgStyle}
-                        >
-                          {(config.appName.trim()[0] || 'T').toUpperCase()}
-                        </div>
-                      )}
-                    </div>
-                    <div>
-                      <h2 className="font-display text-lg font-bold leading-tight tracking-tight text-slate-900 dark:text-white">
-                        {config.appName.trim() || 'TurboBrowser'}
-                      </h2>
-                      <p className="text-[11.5px] text-slate-500 dark:text-slate-400">
-                        {activeTab.isIncognito ? 'Private session · No history' : `${quickSites.length} quick sites ready`}
-                      </p>
-                    </div>
+                {/* Centered Clean Brand Hero */}
+                <div className="flex flex-col items-center pt-5 text-center">
+                  <div className="h-14 w-14 overflow-hidden rounded-2xl shadow-lg shadow-blue-950/25">
+                    {!logoFailed ? (
+                      <img
+                        src={LOGO_SRC}
+                        alt={`${config.appName} logo`}
+                        referrerPolicy="no-referrer"
+                        onError={() => setLogoFailed(true)}
+                        className="h-full w-full scale-[1.2] object-cover"
+                      />
+                    ) : (
+                      <div
+                        className="flex h-full w-full items-center justify-center font-display text-2xl font-bold text-white"
+                        style={accentBgStyle}
+                      >
+                        {(config.appName.trim()[0] || 'T').toUpperCase()}
+                      </div>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setSheet('addSite')}
-                    className="inline-flex h-9 items-center gap-1 rounded-full bg-slate-200/70 px-3 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-200 dark:bg-[#1B2434] dark:text-slate-100 dark:hover:bg-slate-800"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>Add</span>
-                  </button>
+                  <h2 className="mt-3 font-display text-2xl font-bold leading-tight tracking-tight text-slate-900 dark:text-white">
+                    {config.appName.trim() || 'TurboBrowser'}
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    {activeTab.isIncognito ? 'Private session · No history' : 'Fast · Private · Ad-Free'}
+                  </p>
                 </div>
 
-                {/* Spacious 4-Col Speed Dial Squircle Grid */}
+                {/* Spacious 4-Col Speed Dial Squircle Grid + Add Tile */}
                 <div>
-                  <div className="mb-3 text-[11px] font-semibold tracking-wide text-slate-500 dark:text-slate-400">
-                    Speed Dial
+                  <div className="mb-3 px-1 text-[11px] font-semibold tracking-wide text-slate-500 dark:text-slate-400">
+                    Quick Access
                   </div>
                   <div className="grid grid-cols-4 gap-x-2.5 gap-y-4">
-                    {quickSites.slice(0, 12).map((site) => (
+                    {quickSites.slice(0, 11).map((site) => (
                       <button
                         key={site.id}
                         type="button"
@@ -409,6 +383,18 @@ export function MobileBrowserFrame({
                         </span>
                       </button>
                     ))}
+                    <button
+                      type="button"
+                      onClick={() => setSheet('addSite')}
+                      className="group flex flex-col items-center gap-1.5 rounded-2xl p-1 transition-transform active:scale-95"
+                    >
+                      <div className="flex h-13 w-13 items-center justify-center rounded-[18px] border border-dashed border-slate-300 bg-slate-100 text-slate-500 transition-colors group-hover:border-slate-400 dark:border-slate-700 dark:bg-[#131A26] dark:text-slate-400">
+                        <Plus className="h-5 w-5" />
+                      </div>
+                      <span className="w-full truncate text-center text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Add
+                      </span>
+                    </button>
                   </div>
                 </div>
 
@@ -1127,12 +1113,6 @@ export function MobileBrowserFrame({
           onClickCapture={handleDockClickCapture}
           className="relative shrink-0 touch-none select-none px-3 pb-3 pt-1.5 [-webkit-touch-callout:none]"
         >
-          {showHoldIndicator && (
-            <div className="pointer-events-none absolute -top-7 left-1/2 z-20 -translate-x-1/2 rounded-full border border-sky-400/40 bg-[#131A26]/95 px-3 py-1 text-[11px] font-semibold text-white shadow-lg tabular-nums">
-              Hold for tabs · {holdSecondsLeft}s
-            </div>
-          )}
-
           <div
             className={`relative flex h-14 items-center gap-1.5 overflow-hidden rounded-[26px] border px-2 shadow-lg transition-colors ${
               activeTab.isIncognito
@@ -1140,14 +1120,14 @@ export function MobileBrowserFrame({
                 : 'border-slate-200 bg-white text-slate-900 shadow-slate-900/10 dark:border-slate-700/80 dark:bg-[#131A26] dark:text-slate-100 dark:shadow-black/50'
             }`}
           >
-            {/* Slim charging progress bar across top edge of dock during 4s hold */}
+            {/* Slim charging progress bar across top edge of dock during 1s hold */}
             <div
               className="pointer-events-none absolute left-4 right-4 top-0 h-[3px] origin-left rounded-full"
               style={{
                 backgroundColor: config.accentColor,
                 opacity: showHoldIndicator ? 1 : 0,
                 transform: showHoldIndicator ? 'scaleX(1)' : 'scaleX(0)',
-                transition: showHoldIndicator ? 'transform 3880ms linear' : 'none',
+                transition: showHoldIndicator ? 'transform 880ms linear' : 'none',
               }}
             />
 
@@ -1211,12 +1191,12 @@ export function MobileBrowserFrame({
               </div>
             </form>
 
-            {/* Tap Tabs Counter (Hold anywhere on dock 4s also opens tabs) */}
+            {/* Tap Tabs Counter (Hold anywhere on dock 1s also opens tabs) */}
             <button
               type="button"
               onClick={() => setSheet((prev) => (prev === 'tabs' ? 'none' : 'tabs'))}
               aria-label={`Open tabs switcher, ${tabs.length} open`}
-              title="Tap for tabs · Hold anywhere on bar 4s"
+              title="Tap for tabs · Hold anywhere on bar 1s"
               className={`flex h-10 w-9 shrink-0 items-center justify-center rounded-full transition-transform hover:bg-slate-100 dark:hover:bg-slate-800 ${
                 isHoldingTabs && showHoldIndicator ? 'scale-95' : 'scale-100'
               }`}
@@ -1247,7 +1227,7 @@ export function MobileBrowserFrame({
       </div>
 
       <p className="mt-3 text-center text-[11.5px] text-slate-500 dark:text-slate-400">
-        बॉटम बार में कहीं भी 4 सेकंड होल्ड करें → टैब्स खुलेंगे · कार्ड को ऊपर स्वाइप करके टैब बंद करें
+        बॉटम बार में कहीं भी 1 सेकंड होल्ड करें → टैब्स खुलेंगे · कार्ड को ऊपर स्वाइप करके टैब बंद करें
       </p>
     </div>
   );

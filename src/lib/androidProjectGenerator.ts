@@ -17,6 +17,12 @@ import stringsXmlRaw from '../../android-project/app/src/main/res/values/strings
 import colorsXmlRaw from '../../android-project/app/src/main/res/values/colors.xml?raw';
 import themesXmlRaw from '../../android-project/app/src/main/res/values/themes.xml?raw';
 import iconXmlRaw from '../../android-project/app/src/main/res/drawable/ic_launcher_turbo.xml?raw';
+import icNavHomeRaw from '../../android-project/app/src/main/res/drawable/ic_nav_home.xml?raw';
+import icNavSearchRaw from '../../android-project/app/src/main/res/drawable/ic_nav_search.xml?raw';
+import icNavRefreshRaw from '../../android-project/app/src/main/res/drawable/ic_nav_refresh.xml?raw';
+import icNavMenuRaw from '../../android-project/app/src/main/res/drawable/ic_nav_menu.xml?raw';
+import icNavCloseRaw from '../../android-project/app/src/main/res/drawable/ic_nav_close.xml?raw';
+import icNavPlusRaw from '../../android-project/app/src/main/res/drawable/ic_nav_plus.xml?raw';
 import settingsGradleRaw from '../../android-project/settings.gradle.kts?raw';
 import rootGradleRaw from '../../android-project/build.gradle.kts?raw';
 import gradlePropertiesRaw from '../../android-project/gradle.properties?raw';
@@ -217,6 +223,48 @@ Package ID: \`${pkg}\`
       label: 'ic_launcher_turbo.xml',
       summary: 'Adaptive vector launcher icon tinted with your brand accent.',
       content: iconXmlRaw.replace('#3B82F6', accent),
+    },
+    {
+      path: 'android-project/app/src/main/res/drawable/ic_nav_home.xml',
+      language: 'xml',
+      label: 'ic_nav_home.xml',
+      summary: 'Minimalist rounded Home vector icon.',
+      content: icNavHomeRaw,
+    },
+    {
+      path: 'android-project/app/src/main/res/drawable/ic_nav_search.xml',
+      language: 'xml',
+      label: 'ic_nav_search.xml',
+      summary: 'Minimalist Search vector icon.',
+      content: icNavSearchRaw,
+    },
+    {
+      path: 'android-project/app/src/main/res/drawable/ic_nav_refresh.xml',
+      language: 'xml',
+      label: 'ic_nav_refresh.xml',
+      summary: 'Modern circular Refresh vector icon.',
+      content: icNavRefreshRaw,
+    },
+    {
+      path: 'android-project/app/src/main/res/drawable/ic_nav_menu.xml',
+      language: 'xml',
+      label: 'ic_nav_menu.xml',
+      summary: 'Sharp 3-dot Menu vector icon.',
+      content: icNavMenuRaw,
+    },
+    {
+      path: 'android-project/app/src/main/res/drawable/ic_nav_close.xml',
+      language: 'xml',
+      label: 'ic_nav_close.xml',
+      summary: 'Thin modern Close vector icon.',
+      content: icNavCloseRaw,
+    },
+    {
+      path: 'android-project/app/src/main/res/drawable/ic_nav_plus.xml',
+      language: 'xml',
+      label: 'ic_nav_plus.xml',
+      summary: 'Minimalist Plus vector icon for Speed Dial.',
+      content: icNavPlusRaw,
     },
     {
       path: 'android-project/settings.gradle.kts',
