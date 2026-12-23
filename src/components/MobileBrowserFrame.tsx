@@ -38,6 +38,7 @@ import {
   SEARCH_ENGINES,
 } from '../lib/browserUtils';
 import { SiteIcon } from './SiteIcon';
+import { PatternLockModal, type PatternLockMode } from './PatternLockModal';
 
 const LOGO_SRC = '/src/assets/images/turbobrowser_logo_1797941989591.jpg';
 
@@ -67,6 +68,10 @@ interface MobileBrowserFrameProps {
   onTogglePopupBlock: () => void;
   onToggleBackgroundPlay: () => void;
   onQuickAddSite: (name: string, url: string, separateAccount?: boolean, accountLabel?: string) => void;
+  appLockEnabled: boolean;
+  onSaveAppLockPattern: (pattern: number[]) => Promise<void>;
+  onVerifyAppLockPattern: (pattern: number[]) => Promise<boolean>;
+  onClearAppLockPattern: () => void;
 }
 
 function getProfileColor(profileId = 'default'): string {
@@ -78,7 +83,7 @@ function getProfileColor(profileId = 'default'): string {
   return palette[Math.abs(hash) % palette.length];
 }
 
-type OverlaySheet = 'none' | 'tabs' | 'menu' | 'bookmarks' | 'history' | 'addSite';
+type OverlaySheet = 'none' | 'tabs' | 'menu' | 'bookmarks' | 'history' | 'addSite' | 'appLockMenu';
 
 export function MobileBrowserFrame({
   config,
@@ -106,10 +111,19 @@ export function MobileBrowserFrame({
   onTogglePopupBlock,
   onToggleBackgroundPlay,
   onQuickAddSite,
+  appLockEnabled,
+  onSaveAppLockPattern,
+  onVerifyAppLockPattern,
+  onClearAppLockPattern,
 }: MobileBrowserFrameProps) {
   const [addressDraft, setAddressDraft] = useState('');
   const [isEditingAddress, setIsEditingAddress] = useState(false);
   const [sheet, setSheet] = useState<OverlaySheet>('none');
+  const [lockOverlayMode, setLockOverlayMode] = useState<PatternLockMode | null>(() =>
+    appLockEnabled ? 'UNLOCK' : null
+  );
+  const [lockPendingPattern, setLockPendingPattern] = useState<number[] | null>(null);
+  const [lockErrorText, setLockErrorText] = useState<string | null>(null);
   const [historyFilter, setHistoryFilter] = useState('');
   const [newSiteName, setNewSiteName] = useState('');
   const [newSiteUrl, setNewSiteUrl] = useState('');
@@ -172,6 +186,7 @@ export function MobileBrowserFrame({
   }, []);
 
   const handleDockPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (lockOverlayMode) return;
     clearHoldTimer();
     holdTriggeredRef.current = false;
     dockDownPosRef.current = { x: e.clientX, y: e.clientY };
@@ -322,6 +337,82 @@ export function MobileBrowserFrame({
     setNewSiteSeparate(false);
     setNewSiteAccountLabel('');
     setSheet('none');
+  };
+
+  const handlePatternComplete = async (pattern: number[]): Promise<'ok' | 'next' | 'error'> => {
+    if (!lockOverlayMode) return 'ok';
+    setLockErrorText(null);
+
+    if (lockOverlayMode === 'UNLOCK') {
+      const valid = await onVerifyAppLockPattern(pattern);
+      if (valid) {
+        window.setTimeout(() => setLockOverlayMode(null), 180);
+        return 'ok';
+      }
+      setLockErrorText('Wrong pattern — try again');
+      return 'error';
+    }
+
+    if (lockOverlayMode === 'SET_PATTERN') {
+      if (pattern.length < 4) {
+        setLockErrorText('Connect at least 4 dots');
+        return 'error';
+      }
+      setLockPendingPattern(pattern);
+      window.setTimeout(() => {
+        setLockErrorText(null);
+        setLockOverlayMode('CONFIRM_PATTERN');
+      }, 180);
+      return 'next';
+    }
+
+    if (lockOverlayMode === 'CONFIRM_PATTERN') {
+      const matches =
+        lockPendingPattern !== null &&
+        lockPendingPattern.length === pattern.length &&
+        lockPendingPattern.every((v, i) => v === pattern[i]);
+      if (matches) {
+        await onSaveAppLockPattern(pattern);
+        setLockPendingPattern(null);
+        window.setTimeout(() => {
+          setLockErrorText(null);
+          setLockOverlayMode(null);
+        }, 220);
+        return 'ok';
+      }
+      setLockErrorText("Patterns didn't match — try again");
+      return 'error';
+    }
+
+    if (lockOverlayMode === 'VERIFY_TO_DISABLE') {
+      const valid = await onVerifyAppLockPattern(pattern);
+      if (valid) {
+        onClearAppLockPattern();
+        window.setTimeout(() => {
+          setLockErrorText(null);
+          setLockOverlayMode(null);
+        }, 200);
+        return 'ok';
+      }
+      setLockErrorText('Wrong pattern — try again');
+      return 'error';
+    }
+
+    if (lockOverlayMode === 'VERIFY_TO_CHANGE') {
+      const valid = await onVerifyAppLockPattern(pattern);
+      if (valid) {
+        setLockPendingPattern(null);
+        window.setTimeout(() => {
+          setLockErrorText(null);
+          setLockOverlayMode('SET_PATTERN');
+        }, 180);
+        return 'next';
+      }
+      setLockErrorText('Wrong pattern — try again');
+      return 'error';
+    }
+
+    return 'ok';
   };
 
   const accentStyle = { color: config.accentColor };
@@ -966,6 +1057,21 @@ export function MobileBrowserFrame({
                         setSheet('none');
                       },
                     },
+                    {
+                      icon: Lock,
+                      label: 'App Lock (Pattern)',
+                      meta: appLockEnabled ? 'ON' : 'OFF',
+                      action: () => {
+                        if (appLockEnabled) {
+                          setSheet('appLockMenu');
+                        } else {
+                          setSheet('none');
+                          setLockPendingPattern(null);
+                          setLockErrorText(null);
+                          setLockOverlayMode('SET_PATTERN');
+                        }
+                      },
+                    },
                   ].map((item) => {
                     const Icon = item.icon;
                     return (
@@ -1170,8 +1276,71 @@ export function MobileBrowserFrame({
                   </button>
                 </form>
               )}
+
+              {sheet === 'appLockMenu' && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between pb-1">
+                    <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                      App Lock (Pattern)
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setSheet('menu')}
+                      className="text-xs font-medium text-slate-500"
+                    >
+                      Back
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSheet('none');
+                      setLockErrorText(null);
+                      setLockOverlayMode('VERIFY_TO_DISABLE');
+                    }}
+                    className="flex h-11 w-full items-center justify-center rounded-xl bg-red-500/12 text-sm font-semibold text-red-500 transition-colors hover:bg-red-500/20"
+                  >
+                    Turn OFF Pattern Lock
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSheet('none');
+                      setLockErrorText(null);
+                      setLockOverlayMode('VERIFY_TO_CHANGE');
+                    }}
+                    className="flex h-11 w-full items-center justify-center rounded-xl bg-slate-100 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-200 dark:bg-[#1B2434] dark:text-white dark:hover:bg-slate-800"
+                  >
+                    Change Pattern
+                  </button>
+                </div>
+              )}
             </div>
           </div>
+        )}
+
+        {/* Full-Screen 3x3 Pattern Lock Overlay inside Phone Shell */}
+        {lockOverlayMode && (
+          <PatternLockModal
+            mode={lockOverlayMode}
+            accentColor={config.accentColor}
+            errorText={lockErrorText}
+            onComplete={handlePatternComplete}
+            onRetrySet={() => {
+              setLockPendingPattern(null);
+              setLockErrorText(null);
+              setLockOverlayMode('SET_PATTERN');
+            }}
+            onCancel={
+              lockOverlayMode !== 'UNLOCK'
+                ? () => {
+                    setLockPendingPattern(null);
+                    setLockErrorText(null);
+                    setLockOverlayMode(null);
+                  }
+                : undefined
+            }
+          />
         )}
 
         {/* Floating Minimal Bottom Omnibox Dock (NO < > Back/Forward arrows!) */}

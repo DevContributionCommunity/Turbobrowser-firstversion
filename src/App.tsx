@@ -31,7 +31,31 @@ const STORAGE_KEYS = {
   history: 'turbobrowser.history.v1',
   theme: 'turbobrowser.theme.v1',
   accountSeq: 'turbobrowser.accountSeq.v1',
+  appLock: 'turbobrowser.appLock.v1',
 };
+
+interface StoredAppLock {
+  enabled: boolean;
+  salt: string;
+  hash: string;
+}
+
+async function computePatternHash(salt: string, pattern: number[]): Promise<string> {
+  const payload = `${salt}:${pattern.join('-')}`;
+  const data = new TextEncoder().encode(payload);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function makeSaltHex(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
 
 function readStorage<T>(key: string, fallback: T): T {
   try {
@@ -82,6 +106,9 @@ export default function App() {
   const [activeView, setActiveView] = useState<StudioView>('browser');
   const [isExporting, setIsExporting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [appLock, setAppLock] = useState<StoredAppLock>(() =>
+    readStorage<StoredAppLock>(STORAGE_KEYS.appLock, { enabled: false, salt: '', hash: '' })
+  );
   const accountSeqRef = useRef<number>(readStorage<number>(STORAGE_KEYS.accountSeq, 2));
 
   const loadTimerRef = useRef<number | null>(null);
@@ -109,6 +136,28 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.history, JSON.stringify(history));
   }, [history]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.appLock, JSON.stringify(appLock));
+  }, [appLock]);
+
+  const handleSaveAppLockPattern = async (pattern: number[]) => {
+    const salt = makeSaltHex();
+    const hash = await computePatternHash(salt, pattern);
+    setAppLock({ enabled: true, salt, hash });
+    showToast('Pattern lock enabled');
+  };
+
+  const handleVerifyAppLockPattern = async (pattern: number[]) => {
+    if (!appLock.salt || !appLock.hash) return false;
+    const computed = await computePatternHash(appLock.salt, pattern);
+    return computed === appLock.hash;
+  };
+
+  const handleClearAppLockPattern = () => {
+    setAppLock({ enabled: false, salt: '', hash: '' });
+    showToast('Pattern lock turned OFF');
+  };
 
   useEffect(() => {
     return () => {
@@ -606,6 +655,10 @@ export default function App() {
               onQuickAddSite={(name, url, separateAccount, accountLabel) =>
                 handleAddSite(name, url, 'Tools', config.accentColor, separateAccount, accountLabel)
               }
+              appLockEnabled={appLock.enabled && Boolean(appLock.hash)}
+              onSaveAppLockPattern={handleSaveAppLockPattern}
+              onVerifyAppLockPattern={handleVerifyAppLockPattern}
+              onClearAppLockPattern={handleClearAppLockPattern}
             />
           </div>
 

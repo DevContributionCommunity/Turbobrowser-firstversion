@@ -99,6 +99,19 @@ class MainActivity : AppCompatActivity() {
     private val dockLocation = IntArray(2)
     private val dockRect = android.graphics.Rect()
 
+    // 3x3 Pattern App Lock Overlay
+    private enum class LockMode { UNLOCK, SET_PATTERN, CONFIRM_PATTERN, VERIFY_TO_DISABLE, VERIFY_TO_CHANGE }
+    private lateinit var appLockOverlay: FrameLayout
+    private lateinit var lockTitle: TextView
+    private lateinit var lockSubtitle: TextView
+    private lateinit var patternLockView: PatternLockView
+    private lateinit var btnLockReset: Button
+    private lateinit var btnLockCancel: Button
+    private var lockMode: LockMode = LockMode.UNLOCK
+    private var isLockOverlayOpen = false
+    private var pendingPattern: List<Int>? = null
+    private var appWentToBackground = false
+
     private val dockHoldShowRunnable = Runnable {
         if (!dockHoldActive || isRecentsOpen) return@Runnable
         dockHoldProgress.pivotX = 0f
@@ -168,7 +181,15 @@ class MainActivity : AppCompatActivity() {
         recentsPrivateBtn = findViewById(R.id.btnRecentsPrivate)
         recentsNewTabBtn = findViewById(R.id.btnRecentsNewTab)
 
+        appLockOverlay = findViewById(R.id.appLockOverlay)
+        lockTitle = findViewById(R.id.lockTitle)
+        lockSubtitle = findViewById(R.id.lockSubtitle)
+        patternLockView = findViewById(R.id.patternLockView)
+        btnLockReset = findViewById(R.id.btnLockReset)
+        btnLockCancel = findViewById(R.id.btnLockCancel)
+
         styleDockAndRecentsChrome()
+        setupPatternLock()
 
         tabManager = TabManager(this, webViewContainer) { isIncognito, profileId ->
             createConfiguredWebView(isIncognito, profileId)
@@ -182,9 +203,19 @@ class MainActivity : AppCompatActivity() {
         renderQuickSites()
         syncUi()
 
+        if (store.appLockEnabled && store.hasAppLockPattern()) {
+            showLockOverlay(LockMode.UNLOCK)
+        }
+
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (isRecentsOpen) {
+                if (isLockOverlayOpen) {
+                    if (lockMode == LockMode.UNLOCK) {
+                        moveTaskToBack(true)
+                    } else {
+                        hideLockOverlay()
+                    }
+                } else if (isRecentsOpen) {
                     closeRecentsOverlay()
                 } else {
                     handleBackAction()
@@ -394,6 +425,9 @@ class MainActivity : AppCompatActivity() {
      * gaps, or outer margins) for 0.35 seconds ALWAYS opens the Recent Tabs switcher — no exceptions.
      */
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (isLockOverlayOpen) {
+            return super.dispatchTouchEvent(ev)
+        }
         if (!isRecentsOpen) {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -504,13 +538,170 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
+    private fun setupPatternLock() {
+        btnLockCancel.setOnClickListener {
+            if (lockMode != LockMode.UNLOCK) {
+                hideLockOverlay()
+            }
+        }
+        btnLockReset.setOnClickListener {
+            if (lockMode == LockMode.CONFIRM_PATTERN) {
+                pendingPattern = null
+                showLockOverlay(LockMode.SET_PATTERN)
+            }
+        }
+        patternLockView.onPatternComplete = { pattern ->
+            handlePatternCompleted(pattern)
+        }
+    }
+
+    private fun showLockOverlay(mode: LockMode, errorMessage: String? = null) {
+        cancelDockHold()
+        dockSwipeCandidate = false
+        urlInput.clearFocus()
+        hideSoftKeyboard()
+
+        lockMode = mode
+        isLockOverlayOpen = true
+        if (mode == LockMode.SET_PATTERN || mode == LockMode.UNLOCK) {
+            pendingPattern = null
+        }
+
+        lockTitle.text = when (mode) {
+            LockMode.UNLOCK -> "${getString(R.string.app_name)} Locked"
+            LockMode.SET_PATTERN -> "Set Pattern Lock"
+            LockMode.CONFIRM_PATTERN -> "Confirm Pattern"
+            LockMode.VERIFY_TO_DISABLE -> "Draw Current Pattern"
+            LockMode.VERIFY_TO_CHANGE -> "Verify Current Pattern"
+        }
+
+        val defaultMsg = when (mode) {
+            LockMode.UNLOCK -> "Draw your 3×3 pattern to unlock"
+            LockMode.SET_PATTERN -> "Connect at least 4 dots to lock the app"
+            LockMode.CONFIRM_PATTERN -> "Draw the same pattern again to confirm"
+            LockMode.VERIFY_TO_DISABLE -> "Confirm your pattern to turn off App Lock"
+            LockMode.VERIFY_TO_CHANGE -> "Draw your current pattern before setting a new one"
+        }
+
+        lockSubtitle.text = errorMessage ?: defaultMsg
+        lockSubtitle.setTextColor(
+            if (errorMessage != null) Color.parseColor("#F87171")
+            else ContextCompat.getColor(this, R.color.tb_text_secondary)
+        )
+
+        btnLockCancel.visibility = if (mode == LockMode.UNLOCK) View.GONE else View.VISIBLE
+        btnLockReset.visibility = if (mode == LockMode.CONFIRM_PATTERN) View.VISIBLE else View.GONE
+
+        patternLockView.reset()
+        appLockOverlay.visibility = View.VISIBLE
+        appLockOverlay.bringToFront()
+        appLockOverlay.alpha = 1f
+    }
+
+    private fun hideLockOverlay() {
+        pendingPattern = null
+        patternLockView.reset()
+        appLockOverlay.visibility = View.GONE
+        isLockOverlayOpen = false
+    }
+
+    private fun setLockError(msg: String) {
+        lockSubtitle.text = msg
+        lockSubtitle.setTextColor(Color.parseColor("#F87171"))
+        patternLockView.showError()
+    }
+
+    private fun handlePatternCompleted(pattern: List<Int>) {
+        when (lockMode) {
+            LockMode.UNLOCK -> {
+                if (store.verifyAppLockPattern(pattern)) {
+                    patternLockView.showSuccess(180L)
+                    uiHandler.postDelayed({ hideLockOverlay() }, 180L)
+                } else {
+                    setLockError("Wrong pattern — try again")
+                }
+            }
+            LockMode.SET_PATTERN -> {
+                if (pattern.size < 4) {
+                    setLockError("Connect at least 4 dots")
+                } else {
+                    pendingPattern = pattern
+                    patternLockView.showSuccess(180L)
+                    uiHandler.postDelayed({
+                        showLockOverlay(LockMode.CONFIRM_PATTERN)
+                    }, 180L)
+                }
+            }
+            LockMode.CONFIRM_PATTERN -> {
+                val first = pendingPattern
+                if (first != null && first == pattern) {
+                    store.saveAppLockPattern(pattern)
+                    patternLockView.showSuccess(220L)
+                    uiHandler.postDelayed({
+                        hideLockOverlay()
+                        Toast.makeText(this, "Pattern lock enabled", Toast.LENGTH_SHORT).show()
+                    }, 220L)
+                } else {
+                    setLockError("Patterns didn't match — try again")
+                }
+            }
+            LockMode.VERIFY_TO_DISABLE -> {
+                if (store.verifyAppLockPattern(pattern)) {
+                    store.clearAppLockPattern()
+                    patternLockView.showSuccess(200L)
+                    uiHandler.postDelayed({
+                        hideLockOverlay()
+                        Toast.makeText(this, "Pattern lock turned OFF", Toast.LENGTH_SHORT).show()
+                    }, 200L)
+                } else {
+                    setLockError("Wrong pattern — try again")
+                }
+            }
+            LockMode.VERIFY_TO_CHANGE -> {
+                if (store.verifyAppLockPattern(pattern)) {
+                    patternLockView.showSuccess(180L)
+                    uiHandler.postDelayed({
+                        showLockOverlay(LockMode.SET_PATTERN)
+                    }, 180L)
+                } else {
+                    setLockError("Wrong pattern — try again")
+                }
+            }
+        }
+    }
+
+    private fun handleAppLockMenuAction() {
+        if (!store.appLockEnabled || !store.hasAppLockPattern()) {
+            showLockOverlay(LockMode.SET_PATTERN)
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("App Lock (Pattern)")
+            .setItems(arrayOf("Turn OFF Pattern Lock", "Change Pattern", "Cancel")) { _, choice ->
+                when (choice) {
+                    0 -> showLockOverlay(LockMode.VERIFY_TO_DISABLE)
+                    1 -> showLockOverlay(LockMode.VERIFY_TO_CHANGE)
+                }
+            }
+            .show()
+    }
+
     override fun onResume() {
         super.onResume()
         stopBackgroundService()
+        if (appWentToBackground) {
+            appWentToBackground = false
+            if (store.appLockEnabled && store.hasAppLockPattern() && !isLockOverlayOpen) {
+                showLockOverlay(LockMode.UNLOCK)
+            }
+        }
     }
 
     override fun onStop() {
         super.onStop()
+        if (!isChangingConfigurations && !isFinishing) {
+            appWentToBackground = true
+        }
         val hasActivePage = !tabManager.activeTab?.url.isNullOrBlank() && tabManager.activeTab?.url != "about:blank"
         if (store.backgroundPlayEnabled && hasActivePage && !isFinishing) {
             startBackgroundServiceIfAllowed()
@@ -1270,6 +1461,7 @@ class MainActivity : AppCompatActivity() {
         val popupStatus = if (store.popupBlockEnabled) "ON" else "OFF"
         val bgStatus = if (store.backgroundPlayEnabled) "ON" else "OFF"
         val desktopStatus = if (store.desktopMode) "ON" else "OFF"
+        val lockStatus = if (store.appLockEnabled && store.hasAppLockPattern()) "ON" else "OFF"
 
         val options = arrayOf(
             "New Tab",
@@ -1284,6 +1476,7 @@ class MainActivity : AppCompatActivity() {
             "Pop-up Blocker: $popupStatus",
             "Background Play: $bgStatus",
             "Desktop Site: $desktopStatus",
+            "App Lock (Pattern): $lockStatus",
             "Add Website Shortcut"
         )
         AlertDialog.Builder(this)
@@ -1363,7 +1556,8 @@ class MainActivity : AppCompatActivity() {
                         store.desktopMode = !store.desktopMode
                         Toast.makeText(this, "Desktop mode updated — open a new tab or reload", Toast.LENGTH_SHORT).show()
                     }
-                    12 -> showAddSiteDialog()
+                    12 -> handleAppLockMenuAction()
+                    13 -> showAddSiteDialog()
                 }
             }
             .show()

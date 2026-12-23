@@ -1,8 +1,11 @@
 package com.turbobrowser.app
 
 import android.content.Context
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
+import java.security.SecureRandom
 
 data class QuickSite(
     val id: String,
@@ -40,6 +43,49 @@ class BrowserStore(context: Context) {
     var desktopMode: Boolean
         get() = prefs.getBoolean("desktop_mode", false)
         set(value) = prefs.edit().putBoolean("desktop_mode", value).apply()
+
+    var appLockEnabled: Boolean
+        get() = prefs.getBoolean("app_lock_enabled", false)
+        set(value) = prefs.edit().putBoolean("app_lock_enabled", value).apply()
+
+    fun hasAppLockPattern(): Boolean =
+        !prefs.getString("app_lock_hash", null).isNullOrBlank() &&
+            !prefs.getString("app_lock_salt", null).isNullOrBlank()
+
+    fun saveAppLockPattern(pattern: List<Int>) {
+        val salt = ByteArray(16)
+        SecureRandom().nextBytes(salt)
+        val saltB64 = Base64.encodeToString(salt, Base64.NO_WRAP)
+        val hashB64 = hashPattern(saltB64, pattern)
+        prefs.edit()
+            .putString("app_lock_salt", saltB64)
+            .putString("app_lock_hash", hashB64)
+            .putBoolean("app_lock_enabled", true)
+            .apply()
+    }
+
+    fun verifyAppLockPattern(pattern: List<Int>): Boolean {
+        val saltB64 = prefs.getString("app_lock_salt", null) ?: return false
+        val savedHashB64 = prefs.getString("app_lock_hash", null) ?: return false
+        val computedHashB64 = hashPattern(saltB64, pattern)
+        val a = Base64.decode(savedHashB64, Base64.NO_WRAP)
+        val b = Base64.decode(computedHashB64, Base64.NO_WRAP)
+        return MessageDigest.isEqual(a, b)
+    }
+
+    fun clearAppLockPattern() {
+        prefs.edit()
+            .remove("app_lock_salt")
+            .remove("app_lock_hash")
+            .putBoolean("app_lock_enabled", false)
+            .apply()
+    }
+
+    private fun hashPattern(saltB64: String, pattern: List<Int>): String {
+        val payload = "$saltB64:${pattern.joinToString("-")}".toByteArray(Charsets.UTF_8)
+        val digest = MessageDigest.getInstance("SHA-256").digest(payload)
+        return Base64.encodeToString(digest, Base64.NO_WRAP)
+    }
 
     fun nextAccountNumber(): Int {
         val next = prefs.getInt("account_seq", 1) + 1

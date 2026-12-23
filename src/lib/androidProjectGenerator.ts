@@ -7,6 +7,7 @@ import mainActivityRaw from '../../android-project/app/src/main/java/com/turbobr
 import tabManagerRaw from '../../android-project/app/src/main/java/com/turbobrowser/app/TabManager.kt?raw';
 import faviconLoaderRaw from '../../android-project/app/src/main/java/com/turbobrowser/app/FaviconLoader.kt?raw';
 import browserStoreRaw from '../../android-project/app/src/main/java/com/turbobrowser/app/BrowserStore.kt?raw';
+import patternLockViewRaw from '../../android-project/app/src/main/java/com/turbobrowser/app/PatternLockView.kt?raw';
 import adBlockEngineRaw from '../../android-project/app/src/main/java/com/turbobrowser/app/AdBlockEngine.kt?raw';
 import backgroundWebViewRaw from '../../android-project/app/src/main/java/com/turbobrowser/app/BackgroundWebView.kt?raw';
 import backgroundPlayServiceRaw from '../../android-project/app/src/main/java/com/turbobrowser/app/BackgroundPlayService.kt?raw';
@@ -172,8 +173,15 @@ Package ID: \`${pkg}\`
       path: `android-project/app/src/main/java/${pkgPath}/BrowserStore.kt`,
       language: 'kotlin',
       label: 'BrowserStore.kt',
-      summary: `Persistent local store pre-seeded with ${sites.length} Quick Sites, Shield, Pop-up, and Background Play settings.`,
+      summary: `Persistent local store pre-seeded with ${sites.length} Quick Sites, Shield, Pop-up, Pattern Lock, and Background Play settings.`,
       content: browserStoreKt,
+    },
+    {
+      path: `android-project/app/src/main/java/${pkgPath}/PatternLockView.kt`,
+      language: 'kotlin',
+      label: 'PatternLockView.kt',
+      summary: 'Native 3x3 (9-dot) Pattern Lock canvas with midpoint auto-connect, haptics, and error shake.',
+      content: applyPackage(patternLockViewRaw, pkg),
     },
     {
       path: 'android-project/app/src/main/res/layout/activity_main.xml',
