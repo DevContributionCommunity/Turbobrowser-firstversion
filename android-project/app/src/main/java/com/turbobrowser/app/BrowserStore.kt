@@ -100,6 +100,17 @@ class BrowserStore(context: Context) {
         get() = prefs.getBoolean("ext_app_lock_enabled", false)
         set(value) = prefs.edit().putBoolean("ext_app_lock_enabled", value).apply()
 
+    var externalAppLockRelockMode: String
+        get() = prefs.getString("ext_app_lock_relock_mode", RELOCK_SMART_30S) ?: RELOCK_SMART_30S
+        set(value) = prefs.edit().putString("ext_app_lock_relock_mode", value).apply()
+
+    companion object {
+        const val RELOCK_SMART_30S = "smart_30s"
+        const val RELOCK_SMART_2M = "smart_2m"
+        const val RELOCK_EVERY_SWITCH = "every_switch"
+        const val RELOCK_EXIT_ONLY = "exit_only"
+    }
+
     fun getLockedPackages(): MutableSet<String> {
         val raw = prefs.getString("locked_packages", null) ?: return mutableSetOf()
         val set = mutableSetOf<String>()

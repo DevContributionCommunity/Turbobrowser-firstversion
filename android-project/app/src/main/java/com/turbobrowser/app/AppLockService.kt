@@ -48,10 +48,21 @@ class AppLockService : Service() {
     private lateinit var audioManager: AudioManager
     private val handler = Handler(Looper.getMainLooper())
 
+    private data class PackageSession(
+        var unlockedAtMs: Long = 0L,
+        var lastLeftForegroundMs: Long = 0L,
+        var lastContentClass: String? = null,
+        var destroyedWhileAway: Boolean = false,
+        val aliveActivities: MutableSet<String> = mutableSetOf()
+    )
+
     private var overlayView: FrameLayout? = null
     private var overlayPackage: String? = null
     private var lastObservedPackage: String? = null
+    private var lastProcessedEventTime: Long = 0L
     private val unlockedPackages = mutableSetOf<String>()
+    private val sessions = mutableMapOf<String, PackageSession>()
+    private val launchActivityByPkg = mutableMapOf<String, String>()
     private var audioFocusRequest: AudioFocusRequest? = null
 
     private val legacyAudioFocusListener = AudioManager.OnAudioFocusChangeListener { }
@@ -65,8 +76,11 @@ class AppLockService : Service() {
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_SCREEN_OFF) {
-                // Keep unlockedPackages intact so screen off/on never annoyingly re-prompts!
-                // Only dismiss any active lock overlay cleanly if user locked screen before unlocking.
+                // Record leave timestamp on screen off so background idle timeout counts accurately.
+                val now = System.currentTimeMillis()
+                lastObservedPackage?.let { pkg ->
+                    sessions.getOrPut(pkg) { PackageSession() }.lastLeftForegroundMs = now
+                }
                 if (overlayView != null) {
                     hideOverlay()
                 }
@@ -106,7 +120,9 @@ class AppLockService : Service() {
             }
             ACTION_LOCK_NOW -> {
                 unlockedPackages.clear()
+                sessions.clear()
                 lastObservedPackage = null
+                lastProcessedEventTime = 0L
                 return START_STICKY
             }
         }
@@ -126,6 +142,11 @@ class AppLockService : Service() {
         handler.removeCallbacks(pollRunnable)
         handler.post(pollRunnable)
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep protecting selected external apps even if TurboBrowser is swiped from Recents.
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -156,15 +177,13 @@ class AppLockService : Service() {
             return
         }
 
-        val fgPkg = queryForegroundPackage() ?: return
-        if (fgPkg == packageName || isTransientSystemPackage(fgPkg)) {
-            return
-        }
+        // Prune session data for apps that were unlocked/removed from lock list
+        unlockedPackages.retainAll(locked)
+        sessions.keys.retainAll(locked)
 
-        // Session-based unlock: do NOT remove apps from unlockedPackages when switching apps.
-        // Once unlocked, an app stays open while multitasking / screen off until "Lock Now" is tapped.
-        lastObservedPackage = fgPkg
+        processUsageEvents(locked)
 
+        val fgPkg = lastObservedPackage ?: return
         if (locked.contains(fgPkg)) {
             if (!unlockedPackages.contains(fgPkg)) {
                 if (overlayPackage != fgPkg) {
@@ -176,41 +195,158 @@ class AppLockService : Service() {
         }
     }
 
+    private fun processUsageEvents(locked: Set<String>) {
+        try {
+            val usm = getSystemService(USAGE_STATS_SERVICE) as UsageStatsManager
+            val now = System.currentTimeMillis()
+            val begin = if (lastProcessedEventTime > 0L) {
+                (lastProcessedEventTime + 1L).coerceAtLeast(now - 60_000L)
+            } else {
+                now - 5_000L
+            }
+            if (begin >= now) return
+
+            val events = usm.queryEvents(begin, now)
+            val event = UsageEvents.Event()
+            var maxSeenTime = lastProcessedEventTime
+            val relockMode = store.externalAppLockRelockMode
+
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event)
+                val ts = event.timeStamp
+                if (ts <= lastProcessedEventTime) continue
+                if (ts > maxSeenTime) maxSeenTime = ts
+
+                val pkg = event.packageName
+                if (pkg.isNullOrBlank()) continue
+                val cls = event.className
+
+                when (event.eventType) {
+                    EVENT_ACTIVITY_RESUMED -> {
+                        if (pkg == packageName || isTransientSystemPackage(pkg)) continue
+
+                        val prevPkg = lastObservedPackage
+                        val switchedApp = prevPkg != pkg
+
+                        if (switchedApp && prevPkg != null && locked.contains(prevPkg)) {
+                            val prevSession = sessions.getOrPut(prevPkg) { PackageSession() }
+                            prevSession.lastLeftForegroundMs = ts
+                        }
+
+                        if (locked.contains(pkg)) {
+                            val session = sessions.getOrPut(pkg) { PackageSession() }
+                            val isColdEntry = isColdStartClass(pkg, cls)
+
+                            if (switchedApp && unlockedPackages.contains(pkg)) {
+                                val justUnlocked = (ts - session.unlockedAtMs) < JUST_UNLOCKED_GRACE_MS
+                                if (!justUnlocked) {
+                                    val elapsedAway = if (session.lastLeftForegroundMs > 0L) {
+                                        (ts - session.lastLeftForegroundMs).coerceAtLeast(0L)
+                                    } else {
+                                        0L
+                                    }
+                                    val trampolineColdStart = isColdEntry &&
+                                        !session.lastContentClass.isNullOrBlank() &&
+                                        session.lastContentClass != cls
+
+                                    val shouldRelock = when {
+                                        session.destroyedWhileAway -> true
+                                        trampolineColdStart -> true
+                                        relockMode == BrowserStore.RELOCK_EVERY_SWITCH -> true
+                                        relockMode == BrowserStore.RELOCK_SMART_30S && elapsedAway >= RELOCK_30S_MS -> true
+                                        relockMode == BrowserStore.RELOCK_SMART_2M && elapsedAway >= RELOCK_2M_MS -> true
+                                        else -> false
+                                    }
+
+                                    if (shouldRelock) {
+                                        unlockedPackages.remove(pkg)
+                                        session.destroyedWhileAway = false
+                                        session.aliveActivities.clear()
+                                    }
+                                }
+                            }
+
+                            if (!cls.isNullOrBlank()) {
+                                session.aliveActivities.add(cls)
+                                if (!isColdEntry) {
+                                    session.lastContentClass = cls
+                                }
+                            }
+                            session.destroyedWhileAway = false
+                        }
+
+                        lastObservedPackage = pkg
+                    }
+
+                    EVENT_ACTIVITY_PAUSED,
+                    EVENT_ACTIVITY_STOPPED -> {
+                        if (locked.contains(pkg) && pkg == lastObservedPackage) {
+                            sessions.getOrPut(pkg) { PackageSession() }.lastLeftForegroundMs = ts
+                        }
+                    }
+
+                    EVENT_ACTIVITY_DESTROYED -> {
+                        if (locked.contains(pkg)) {
+                            val session = sessions.getOrPut(pkg) { PackageSession() }
+                            if (!cls.isNullOrBlank()) {
+                                session.aliveActivities.remove(cls)
+                            }
+                            // Only treat destruction as closing the app when it is NOT in foreground
+                            // (prevents internal Splash -> Home or Back-from-subscreen transitions from re-locking).
+                            val isAway = lastObservedPackage != pkg
+                            if (isAway) {
+                                val launchCls = getLaunchActivityClass(pkg)
+                                val killedMain = (!cls.isNullOrBlank() && (cls == session.lastContentClass || cls == launchCls))
+                                if (session.aliveActivities.isEmpty() || killedMain) {
+                                    session.destroyedWhileAway = true
+                                    unlockedPackages.remove(pkg)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (maxSeenTime > lastProcessedEventTime) {
+                lastProcessedEventTime = maxSeenTime
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun getLaunchActivityClass(pkg: String): String {
+        return launchActivityByPkg.getOrPut(pkg) {
+            try {
+                packageManager.getLaunchIntentForPackage(pkg)?.component?.className.orEmpty()
+            } catch (_: Exception) {
+                ""
+            }
+        }
+    }
+
+    private fun isColdStartClass(pkg: String, cls: String?): Boolean {
+        if (cls.isNullOrBlank()) return false
+        val launchCls = getLaunchActivityClass(pkg)
+        if (launchCls.isNotEmpty() && cls == launchCls) return true
+        val lower = cls.lowercase()
+        return lower.contains("splash") ||
+            lower.contains("trampoline") ||
+            lower.contains("coldstart") ||
+            lower.contains("bootstrap")
+    }
+
     private fun isTransientSystemPackage(pkg: String): Boolean {
         val lower = pkg.lowercase()
         return lower == "android" ||
             lower == "com.android.systemui" ||
+            lower.contains("permissioncontroller") ||
+            lower.contains("packageinstaller") ||
             lower.contains("inputmethod") ||
             lower.contains("keyboard") ||
-            lower.contains("latin")
-    }
-
-    private fun queryForegroundPackage(): String? {
-        return try {
-            val usm = getSystemService(USAGE_STATS_SERVICE) as UsageStatsManager
-            val end = System.currentTimeMillis()
-            val begin = end - 3500L
-            val events = usm.queryEvents(begin, end)
-            val event = UsageEvents.Event()
-            var latestPkg: String? = null
-            var latestTime = 0L
-
-            while (events.hasNextEvent()) {
-                events.getNextEvent(event)
-                val isForeground = event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
-                    event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
-                if (isForeground && event.timeStamp >= latestTime && !event.packageName.isNullOrBlank()) {
-                    latestTime = event.timeStamp
-                    latestPkg = event.packageName
-                }
-            }
-            if (latestPkg != null) return latestPkg
-
-            // Fallback: keep current known foreground app rather than misreporting
-            lastObservedPackage
-        } catch (_: Exception) {
-            null
-        }
+            lower.contains("latin") ||
+            lower.contains("honeyboard") ||
+            lower.contains("swiftkey") ||
+            lower.contains(".ime")
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -295,6 +431,10 @@ class AppLockService : Service() {
         patternView.onPatternComplete = { pattern ->
             if (store.verifyAppLockPattern(pattern)) {
                 unlockedPackages.add(targetPkg)
+                val session = sessions.getOrPut(targetPkg) { PackageSession() }
+                session.unlockedAtMs = System.currentTimeMillis()
+                session.lastLeftForegroundMs = 0L
+                session.destroyedWhileAway = false
                 patternView.showSuccess(160L)
                 handler.postDelayed({ hideOverlay() }, 160L)
             } else {
@@ -489,7 +629,7 @@ class AppLockService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_turbo)
             .setContentTitle("${getString(R.string.app_name)} App Lock")
-            .setContentText("Unlocked apps stay open until you tap Lock Now")
+            .setContentText("Auto re-locks closed apps · Tap Lock Now anytime")
             .setContentIntent(openPending)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -501,7 +641,14 @@ class AppLockService : Service() {
     companion object {
         private const val CHANNEL_ID = "turbobrowser_applock"
         private const val NOTIFICATION_ID = 2042
-        private const val POLL_INTERVAL_MS = 450L
+        private const val POLL_INTERVAL_MS = 300L
+        private const val JUST_UNLOCKED_GRACE_MS = 2_500L
+        private const val RELOCK_30S_MS = 30_000L
+        private const val RELOCK_2M_MS = 120_000L
+        private const val EVENT_ACTIVITY_RESUMED = 1
+        private const val EVENT_ACTIVITY_PAUSED = 2
+        private const val EVENT_ACTIVITY_STOPPED = 23
+        private const val EVENT_ACTIVITY_DESTROYED = 24
         private const val ACTION_STOP = "com.turbobrowser.app.ACTION_STOP_APPLOCK"
         private const val ACTION_LOCK_NOW = "com.turbobrowser.app.ACTION_LOCK_NOW"
 

@@ -196,6 +196,97 @@ class AppLockManagerDialog(
         masterCard.addView(toggle)
         body.addView(masterCard)
 
+        // Auto Re-Lock Behavior Card
+        val relockCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(16).toFloat()
+                setColor(surfaceColor)
+                setStroke(dp(1), borderColor)
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(16) }
+        }
+        relockCard.addView(TextView(activity).apply {
+            text = "When to Ask Password Again"
+            textSize = 13f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(textPrimary)
+        })
+        val relockDesc = TextView(activity).apply {
+            textSize = 11f
+            setTextColor(textSecondary)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(2)
+                bottomMargin = dp(10)
+            }
+        }
+        relockCard.addView(relockDesc)
+
+        val modeRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val modeOptions = listOf(
+            BrowserStore.RELOCK_SMART_30S to "Exit + 30s",
+            BrowserStore.RELOCK_SMART_2M to "Exit + 2m",
+            BrowserStore.RELOCK_EVERY_SWITCH to "Always",
+            BrowserStore.RELOCK_EXIT_ONLY to "Exit Only"
+        )
+        val modeChips = mutableListOf<Pair<String, TextView>>()
+        fun updateRelockChips() {
+            val active = store.externalAppLockRelockMode
+            relockDesc.text = when (active) {
+                BrowserStore.RELOCK_SMART_30S -> "Locks immediately on close/reopen, or after 30s away"
+                BrowserStore.RELOCK_SMART_2M -> "Locks immediately on close/reopen, or after 2 min away"
+                BrowserStore.RELOCK_EVERY_SWITCH -> "Asks password every time you leave and return"
+                else -> "Locks only when app closes or cold-starts fresh"
+            }
+            modeChips.forEach { (key, chip) ->
+                val selected = key == active
+                chip.setTextColor(if (selected) Color.WHITE else textSecondary)
+                chip.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(10).toFloat()
+                    setColor(if (selected) accentColor else Color.parseColor("#182132"))
+                    setStroke(dp(1), if (selected) accentColor else borderColor)
+                }
+            }
+        }
+        modeOptions.forEachIndexed { idx, (key, label) ->
+            val chip = TextView(activity).apply {
+                text = label
+                textSize = 11f
+                gravity = Gravity.CENTER
+                maxLines = 1
+                setTypeface(typeface, Typeface.BOLD)
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx < modeOptions.lastIndex) marginEnd = dp(6)
+                }
+                setOnClickListener {
+                    store.externalAppLockRelockMode = key
+                    updateRelockChips()
+                    AppLockService.syncState(activity, store)
+                }
+            }
+            modeChips.add(key to chip)
+            modeRow.addView(chip)
+        }
+        updateRelockChips()
+        relockCard.addView(modeRow)
+        body.addView(relockCard)
+
         // Permissions Section
         body.addView(TextView(activity).apply {
             text = "Required Phone Permissions (tap to open Settings)"
