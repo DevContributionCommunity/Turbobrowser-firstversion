@@ -30,6 +30,7 @@ const STORAGE_KEYS = {
   bookmarks: 'turbobrowser.bookmarks.v1',
   history: 'turbobrowser.history.v1',
   theme: 'turbobrowser.theme.v1',
+  accountSeq: 'turbobrowser.accountSeq.v1',
 };
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -81,6 +82,7 @@ export default function App() {
   const [activeView, setActiveView] = useState<StudioView>('browser');
   const [isExporting, setIsExporting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const accountSeqRef = useRef<number>(readStorage<number>(STORAGE_KEYS.accountSeq, 2));
 
   const loadTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -236,13 +238,28 @@ export default function App() {
     );
   };
 
-  const handleCreateTab = (initialUrl = '', isIncognito = false, openedFromTitle?: string) => {
+  const nextAccountLabel = () => {
+    const num = accountSeqRef.current;
+    accountSeqRef.current = num + 1;
+    localStorage.setItem(STORAGE_KEYS.accountSeq, JSON.stringify(accountSeqRef.current));
+    return `A${num}`;
+  };
+
+  const handleCreateTab = (
+    initialUrl = '',
+    isIncognito = false,
+    openedFromTitle?: string,
+    profileId = 'default',
+    profileLabel = ''
+  ) => {
     const resolved = initialUrl ? resolveInputToUrl(initialUrl, config.searchEngine) : '';
     const title = resolved
       ? deriveTitleFromUrl(resolved)
       : isIncognito
         ? 'Private Tab'
-        : 'New Tab';
+        : profileId !== 'default' && profileLabel
+          ? `${profileLabel} Tab`
+          : 'New Tab';
     const newTab: BrowserTab = {
       id: makeId('tab'),
       title,
@@ -254,6 +271,8 @@ export default function App() {
       isLoading: false,
       progress: 0,
       openedFromTabTitle: openedFromTitle,
+      profileId,
+      profileLabel,
     };
     setTabs((prev) => [...prev, newTab]);
     setActiveTabId(newTab.id);
@@ -263,6 +282,18 @@ export default function App() {
       if (openedFromTitle) {
         showToast(`Opened "${title}" inside a new ${config.appName} tab`);
       }
+    } else if (profileId !== 'default' && profileLabel) {
+      showToast(`Separate account tab (${profileLabel}) ready`);
+    }
+  };
+
+  const handleOpenQuickSite = (site: QuickSite) => {
+    const siteProfile = site.profileId || 'default';
+    const activeProfile = activeTab.profileId || 'default';
+    if (!activeTab.isIncognito && activeProfile === siteProfile) {
+      handleNavigate(site.url);
+    } else {
+      handleCreateTab(site.url, false, undefined, siteProfile, site.profileLabel || '');
     }
   };
 
@@ -311,10 +342,16 @@ export default function App() {
     name: string,
     rawUrl: string,
     category: Exclude<SiteCategory, 'All'> = 'Tools',
-    accent = config.accentColor
+    accent = config.accentColor,
+    separateAccount = false,
+    customAccountLabel = ''
   ) => {
     const normalized = normalizeUrlInput(rawUrl);
     if (!normalized) return;
+    const profileId = separateAccount ? `acct_${Date.now()}` : 'default';
+    const profileLabel = separateAccount
+      ? customAccountLabel.trim() || nextAccountLabel()
+      : '';
     setQuickSites((prev) => [
       {
         id: makeId('site'),
@@ -323,10 +360,16 @@ export default function App() {
         category,
         accent,
         createdAt: Date.now(),
+        profileId,
+        profileLabel,
       },
       ...prev,
     ]);
-    showToast(`Added "${name}" to Speed Dial & APK config`);
+    showToast(
+      separateAccount
+        ? `Added "${name}" (${profileLabel}) with separate account login`
+        : `Added "${name}" to Speed Dial & APK config`
+    );
   };
 
   const handleRemoveSite = (id: string) => {
@@ -555,7 +598,14 @@ export default function App() {
                 setConfig((prev) => ({ ...prev, backgroundPlayEnabled: !prev.backgroundPlayEnabled }));
                 showToast(`Background Audio Play ${!config.backgroundPlayEnabled ? 'enabled' : 'disabled'}`);
               }}
-              onQuickAddSite={(name, url) => handleAddSite(name, url, 'Tools', config.accentColor)}
+              onOpenQuickSite={handleOpenQuickSite}
+              onCreateSeparateAccountTab={() => {
+                const label = nextAccountLabel();
+                handleCreateTab('', false, undefined, `acct_${Date.now()}`, label);
+              }}
+              onQuickAddSite={(name, url, separateAccount, accountLabel) =>
+                handleAddSite(name, url, 'Tools', config.accentColor, separateAccount, accountLabel)
+              }
             />
           </div>
 

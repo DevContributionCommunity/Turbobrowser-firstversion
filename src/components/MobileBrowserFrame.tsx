@@ -21,6 +21,7 @@ import {
   Smartphone,
   Star,
   Trash2,
+  UserPlus,
   X,
 } from 'lucide-react';
 import type {
@@ -53,6 +54,8 @@ interface MobileBrowserFrameProps {
   onReload: () => void;
   onGoHome: () => void;
   onCreateTab: (url?: string, isIncognito?: boolean, openedFromTitle?: string) => void;
+  onCreateSeparateAccountTab: () => void;
+  onOpenQuickSite: (site: QuickSite) => void;
   onSwitchTab: (id: string) => void;
   onCloseTab: (id: string) => void;
   onCloseAllTabs: () => void;
@@ -63,7 +66,16 @@ interface MobileBrowserFrameProps {
   onToggleAdBlock: () => void;
   onTogglePopupBlock: () => void;
   onToggleBackgroundPlay: () => void;
-  onQuickAddSite: (name: string, url: string) => void;
+  onQuickAddSite: (name: string, url: string, separateAccount?: boolean, accountLabel?: string) => void;
+}
+
+function getProfileColor(profileId = 'default'): string {
+  const palette = ['#10B981', '#F59E0B', '#EC4899', '#06B6D4', '#F97316', '#8B5CF6'];
+  let hash = 0;
+  for (let i = 0; i < profileId.length; i += 1) {
+    hash = (hash * 31 + profileId.charCodeAt(i)) | 0;
+  }
+  return palette[Math.abs(hash) % palette.length];
 }
 
 type OverlaySheet = 'none' | 'tabs' | 'menu' | 'bookmarks' | 'history' | 'addSite';
@@ -81,6 +93,8 @@ export function MobileBrowserFrame({
   onReload,
   onGoHome,
   onCreateTab,
+  onCreateSeparateAccountTab,
+  onOpenQuickSite,
   onSwitchTab,
   onCloseTab,
   onCloseAllTabs,
@@ -99,6 +113,8 @@ export function MobileBrowserFrame({
   const [historyFilter, setHistoryFilter] = useState('');
   const [newSiteName, setNewSiteName] = useState('');
   const [newSiteUrl, setNewSiteUrl] = useState('');
+  const [newSiteSeparate, setNewSiteSeparate] = useState(false);
+  const [newSiteAccountLabel, setNewSiteAccountLabel] = useState('');
   const [logoFailed, setLogoFailed] = useState(false);
   const [isHoldingTabs, setIsHoldingTabs] = useState(false);
   const [showHoldIndicator, setShowHoldIndicator] = useState(false);
@@ -163,7 +179,7 @@ export function MobileBrowserFrame({
 
     holdShowTimerRef.current = window.setTimeout(() => {
       setShowHoldIndicator(true);
-    }, 90);
+    }, 70);
 
     holdTimerRef.current = window.setTimeout(() => {
       holdTriggeredRef.current = true;
@@ -171,7 +187,7 @@ export function MobileBrowserFrame({
       addressInputRef.current?.blur();
       setIsEditingAddress(false);
       setSheet('tabs');
-    }, 500);
+    }, 350);
   };
 
   const handleDockPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -295,9 +311,16 @@ export function MobileBrowserFrame({
   const handleQuickAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newSiteName.trim() || !newSiteUrl.trim()) return;
-    onQuickAddSite(newSiteName.trim(), newSiteUrl.trim());
+    onQuickAddSite(
+      newSiteName.trim(),
+      newSiteUrl.trim(),
+      newSiteSeparate,
+      newSiteAccountLabel.trim()
+    );
     setNewSiteName('');
     setNewSiteUrl('');
+    setNewSiteSeparate(false);
+    setNewSiteAccountLabel('');
     setSheet('none');
   };
 
@@ -365,24 +388,37 @@ export function MobileBrowserFrame({
                     Quick Access
                   </div>
                   <div className="grid grid-cols-4 gap-x-2.5 gap-y-4">
-                    {quickSites.slice(0, 11).map((site) => (
-                      <button
-                        key={site.id}
-                        type="button"
-                        onClick={() => onNavigate(site.url)}
-                        className="group flex flex-col items-center gap-1.5 rounded-2xl p-1 transition-transform active:scale-95"
-                      >
-                        <SiteIcon
-                          name={site.name}
-                          url={site.url}
-                          fallbackColor={site.accent}
-                          className="h-13 w-13 rounded-[18px] transition-transform group-hover:-translate-y-0.5"
-                        />
-                        <span className="w-full truncate text-center text-[11px] font-medium text-slate-700 dark:text-slate-300">
-                          {site.name}
-                        </span>
-                      </button>
-                    ))}
+                    {quickSites.slice(0, 11).map((site) => {
+                      const isSeparate = Boolean(site.profileId && site.profileId !== 'default');
+                      return (
+                        <button
+                          key={site.id}
+                          type="button"
+                          onClick={() => onOpenQuickSite(site)}
+                          className="group flex flex-col items-center gap-1.5 rounded-2xl p-1 transition-transform active:scale-95"
+                        >
+                          <div className="relative">
+                            <SiteIcon
+                              name={site.name}
+                              url={site.url}
+                              fallbackColor={site.accent}
+                              className="h-13 w-13 rounded-[18px] transition-transform group-hover:-translate-y-0.5"
+                            />
+                            {isSeparate && (
+                              <span
+                                style={{ backgroundColor: getProfileColor(site.profileId) }}
+                                className="absolute -right-1 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full border border-[#0B0F17] px-1 text-[8.5px] font-bold leading-none text-white shadow-sm"
+                              >
+                                {(site.profileLabel || 'A2').slice(0, 2).toUpperCase()}
+                              </span>
+                            )}
+                          </div>
+                          <span className="w-full truncate text-center text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                            {site.name}
+                          </span>
+                        </button>
+                      );
+                    })}
                     <button
                       type="button"
                       onClick={() => setSheet('addSite')}
@@ -569,7 +605,12 @@ export function MobileBrowserFrame({
                 const isActive = tab.id === activeTab.id;
                 const isDraggingThis = dragTabId === tab.id;
                 const isClosingThis = closingTabId === tab.id;
-                const badgeColor = tab.isIncognito ? '#7C3AED' : config.accentColor;
+                const isSeparateProfile = !tab.isIncognito && Boolean(tab.profileId && tab.profileId !== 'default');
+                const badgeColor = tab.isIncognito
+                  ? '#7C3AED'
+                  : isSeparateProfile
+                    ? getProfileColor(tab.profileId)
+                    : config.accentColor;
                 const host = tab.url ? getDisplayHost(tab.url) : 'Speed Dial Home';
                 const dragProgress = isDraggingThis ? Math.min(1, Math.max(0, -dragOffsetY / 240)) : 0;
                 const cardOpacity = isClosingThis
@@ -637,7 +678,11 @@ export function MobileBrowserFrame({
                         }}
                         className="min-w-0 flex-1 truncate text-left text-sm font-semibold text-white"
                       >
-                        {tab.isIncognito ? `Private · ${tab.title}` : tab.title}
+                        {tab.isIncognito
+                          ? `Private · ${tab.title}`
+                          : !tab.isIncognito && tab.profileId && tab.profileId !== 'default' && tab.profileLabel
+                            ? `${tab.profileLabel} · ${tab.title}`
+                            : tab.title}
                       </button>
                       <button
                         type="button"
@@ -659,7 +704,13 @@ export function MobileBrowserFrame({
                         onSwitchTab(tab.id);
                         setSheet('none');
                       }}
-                      style={{ borderColor: isActive ? badgeColor : 'rgba(148,163,184,0.28)' }}
+                      style={{
+                        borderColor: isActive
+                          ? badgeColor
+                          : !tab.isIncognito && tab.profileId && tab.profileId !== 'default'
+                            ? badgeColor
+                            : 'rgba(148,163,184,0.28)',
+                      }}
                       className="flex flex-1 flex-col overflow-hidden rounded-[24px] border-2 bg-[#131A26] text-left shadow-2xl shadow-black/50 transition-transform active:scale-[0.98]"
                     >
                       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-slate-800 bg-[#0B0F17] px-3.5">
@@ -871,6 +922,15 @@ export function MobileBrowserFrame({
                       action: () => setSheet('addSite'),
                     },
                     {
+                      icon: UserPlus,
+                      label: 'New Separate Account Tab',
+                      meta: 'Own cookies',
+                      action: () => {
+                        onCreateSeparateAccountTab();
+                        setSheet('none');
+                      },
+                    },
+                    {
                       icon: EyeOff,
                       label: 'New Private Tab',
                       meta: 'No history',
@@ -1080,9 +1140,27 @@ export function MobileBrowserFrame({
                     required
                     value={newSiteUrl}
                     onChange={(e) => setNewSiteUrl(e.target.value)}
-                    placeholder="URL (e.g. cricbuzz.com)"
+                    placeholder="URL (e.g. google.com)"
                     className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 font-mono text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-[#1B2434] dark:text-white"
                   />
+                  <label className="flex cursor-pointer items-center gap-2.5 rounded-xl bg-slate-50 px-3 py-2.5 text-xs font-medium text-slate-700 dark:bg-[#1B2434] dark:text-slate-200">
+                    <input
+                      type="checkbox"
+                      checked={newSiteSeparate}
+                      onChange={(e) => setNewSiteSeparate(e.target.checked)}
+                      className="h-4 w-4 rounded accent-blue-600"
+                    />
+                    <span>Separate account login (own cookies &amp; Gmail)</span>
+                  </label>
+                  {newSiteSeparate && (
+                    <input
+                      type="text"
+                      value={newSiteAccountLabel}
+                      onChange={(e) => setNewSiteAccountLabel(e.target.value)}
+                      placeholder="Account label (optional, e.g. Work, A2)"
+                      className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-[#1B2434] dark:text-white"
+                    />
+                  )}
                   <button
                     type="submit"
                     style={accentBgStyle}
@@ -1120,28 +1198,47 @@ export function MobileBrowserFrame({
                 : 'border-slate-200 bg-white text-slate-900 shadow-slate-900/10 dark:border-slate-700/80 dark:bg-[#131A26] dark:text-slate-100 dark:shadow-black/50'
             }`}
           >
-            {/* Slim charging progress bar across top edge of dock during 0.5s hold */}
+            {/* Slim charging progress bar across top edge of dock during 0.35s hold */}
             <div
               className="pointer-events-none absolute left-4 right-4 top-0 h-[3px] origin-left rounded-full"
               style={{
                 backgroundColor: config.accentColor,
                 opacity: showHoldIndicator ? 1 : 0,
                 transform: showHoldIndicator ? 'scaleX(1)' : 'scaleX(0)',
-                transition: showHoldIndicator ? 'transform 410ms linear' : 'none',
+                transition: showHoldIndicator ? 'transform 280ms linear' : 'none',
               }}
             />
 
-            {/* Home */}
+            {/* Menu (Left) */}
             <button
               type="button"
-              onClick={() => {
-                onGoHome();
-                setSheet('none');
-              }}
-              aria-label="Home"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-600 transition-colors hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              onClick={() => setSheet(sheet === 'menu' ? 'none' : 'menu')}
+              aria-label="Browser menu"
+              className="flex h-10 w-9 shrink-0 items-center justify-center rounded-full text-slate-600 transition-colors hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
             >
-              <Home className="h-4.5 w-4.5" />
+              <MoreHorizontal className="h-5 w-5" />
+            </button>
+
+            {/* Tap Tabs Counter (Left · Hold anywhere on bar 0.35s also opens tabs) */}
+            <button
+              type="button"
+              onClick={() => setSheet((prev) => (prev === 'tabs' ? 'none' : 'tabs'))}
+              aria-label={`Open tabs switcher, ${tabs.length} open`}
+              title="Tap for tabs · Hold anywhere on bar 0.35s"
+              className={`flex h-10 w-9 shrink-0 items-center justify-center rounded-full transition-transform hover:bg-slate-100 dark:hover:bg-slate-800 ${
+                isHoldingTabs && showHoldIndicator ? 'scale-95' : 'scale-100'
+              }`}
+            >
+              <span
+                style={
+                  isHoldingTabs && showHoldIndicator
+                    ? { borderColor: config.accentColor, color: config.accentColor }
+                    : undefined
+                }
+                className="flex h-6 w-6 items-center justify-center rounded-lg border-2 border-slate-700 text-[10.5px] font-bold text-slate-800 tabular-nums transition-colors dark:border-slate-200 dark:text-slate-100"
+              >
+                {tabs.length}
+              </span>
             </button>
 
             {/* Unified Thumb-Zone URL / Search Input */}
@@ -1191,43 +1288,24 @@ export function MobileBrowserFrame({
               </div>
             </form>
 
-            {/* Tap Tabs Counter (Hold anywhere on dock 0.5s also opens tabs) */}
+            {/* Home (Right) */}
             <button
               type="button"
-              onClick={() => setSheet((prev) => (prev === 'tabs' ? 'none' : 'tabs'))}
-              aria-label={`Open tabs switcher, ${tabs.length} open`}
-              title="Tap for tabs · Hold anywhere on bar 0.5s"
-              className={`flex h-10 w-9 shrink-0 items-center justify-center rounded-full transition-transform hover:bg-slate-100 dark:hover:bg-slate-800 ${
-                isHoldingTabs && showHoldIndicator ? 'scale-95' : 'scale-100'
-              }`}
+              onClick={() => {
+                onGoHome();
+                setSheet('none');
+              }}
+              aria-label="Home"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-600 transition-colors hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
             >
-              <span
-                style={
-                  isHoldingTabs && showHoldIndicator
-                    ? { borderColor: config.accentColor, color: config.accentColor }
-                    : undefined
-                }
-                className="flex h-6 w-6 items-center justify-center rounded-lg border-2 border-slate-700 text-[10.5px] font-bold text-slate-800 tabular-nums transition-colors dark:border-slate-200 dark:text-slate-100"
-              >
-                {tabs.length}
-              </span>
-            </button>
-
-            {/* Menu */}
-            <button
-              type="button"
-              onClick={() => setSheet(sheet === 'menu' ? 'none' : 'menu')}
-              aria-label="Browser menu"
-              className="flex h-10 w-9 shrink-0 items-center justify-center rounded-full text-slate-600 transition-colors hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-            >
-              <MoreHorizontal className="h-5 w-5" />
+              <Home className="h-4.5 w-4.5" />
             </button>
           </div>
         </div>
       </div>
 
       <p className="mt-3 text-center text-[11.5px] text-slate-500 dark:text-slate-400">
-        बॉटम बार में कहीं भी 0.5 सेकंड होल्ड करें → टैब्स खुलेंगे · कार्ड को ऊपर स्वाइप करके टैब बंद करें
+        बॉटम बार में कहीं भी 0.35 सेकंड होल्ड करें → टैब्स खुलेंगे · कार्ड को ऊपर स्वाइप करके टैब बंद करें
       </p>
     </div>
   );

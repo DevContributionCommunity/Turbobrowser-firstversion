@@ -11,6 +11,8 @@ export interface QuickSite {
   category: Exclude<SiteCategory, 'All'>;
   accent: string;
   createdAt: number;
+  profileId?: string;
+  profileLabel?: string;
 }
 
 export interface BookmarkItem {
@@ -38,6 +40,8 @@ export interface BrowserTab {
   isLoading: boolean;
   progress: number;
   openedFromTabTitle?: string;
+  profileId?: string;
+  profileLabel?: string;
 }
 
 export interface BrowserConfig {

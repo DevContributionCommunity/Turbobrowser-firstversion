@@ -14,6 +14,8 @@ data class BrowserTab(
     var url: String = "",
     var showingHome: Boolean = true,
     val isIncognito: Boolean = false,
+    val profileId: String = "default",
+    val profileLabel: String = "",
     val webView: WebView,
     var previewBitmap: Bitmap? = null,
     var faviconBitmap: Bitmap? = null
@@ -22,7 +24,7 @@ data class BrowserTab(
 class TabManager(
     private val context: Context,
     private val container: FrameLayout,
-    private val webViewFactory: (isIncognito: Boolean) -> WebView
+    private val webViewFactory: (isIncognito: Boolean, profileId: String) -> WebView
 ) {
     val tabs = mutableListOf<BrowserTab>()
     var activeIndex: Int = -1
@@ -31,10 +33,16 @@ class TabManager(
     val activeTab: BrowserTab?
         get() = tabs.getOrNull(activeIndex)
 
-    fun createTab(initialUrl: String = "", isIncognito: Boolean = false, switchToTab: Boolean = true): BrowserTab {
+    fun createTab(
+        initialUrl: String = "",
+        isIncognito: Boolean = false,
+        switchToTab: Boolean = true,
+        profileId: String = "default",
+        profileLabel: String = ""
+    ): BrowserTab {
         captureActiveSnapshot()
         val hasRealUrl = initialUrl.isNotBlank() && initialUrl != "about:blank"
-        val webView = webViewFactory(isIncognito)
+        val webView = webViewFactory(isIncognito, profileId)
         webView.layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
@@ -47,6 +55,8 @@ class TabManager(
             url = if (hasRealUrl) initialUrl else "",
             showingHome = !hasRealUrl,
             isIncognito = isIncognito,
+            profileId = profileId.ifBlank { "default" },
+            profileLabel = profileLabel,
             webView = webView
         )
         tabs.add(tab)

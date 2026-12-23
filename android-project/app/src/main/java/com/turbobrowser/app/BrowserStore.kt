@@ -7,7 +7,9 @@ import org.json.JSONObject
 data class QuickSite(
     val id: String,
     val name: String,
-    val url: String
+    val url: String,
+    val profileId: String = "default",
+    val profileLabel: String = ""
 )
 
 data class SavedEntry(
@@ -39,6 +41,12 @@ class BrowserStore(context: Context) {
         get() = prefs.getBoolean("desktop_mode", false)
         set(value) = prefs.edit().putBoolean("desktop_mode", value).apply()
 
+    fun nextAccountNumber(): Int {
+        val next = prefs.getInt("account_seq", 1) + 1
+        prefs.edit().putInt("account_seq", next).apply()
+        return next
+    }
+
     fun getQuickSites(): MutableList<QuickSite> {
         val raw = prefs.getString("quick_sites", null)
         if (raw.isNullOrBlank()) {
@@ -61,7 +69,9 @@ class BrowserStore(context: Context) {
                 QuickSite(
                     id = obj.optString("id", i.toString()),
                     name = obj.optString("name"),
-                    url = obj.optString("url")
+                    url = obj.optString("url"),
+                    profileId = obj.optString("profileId", "default").ifBlank { "default" },
+                    profileLabel = obj.optString("profileLabel", "")
                 )
             )
         }
@@ -76,6 +86,8 @@ class BrowserStore(context: Context) {
                     .put("id", site.id)
                     .put("name", site.name)
                     .put("url", site.url)
+                    .put("profileId", site.profileId)
+                    .put("profileLabel", site.profileLabel)
             )
         }
         prefs.edit().putString("quick_sites", arr.toString()).apply()

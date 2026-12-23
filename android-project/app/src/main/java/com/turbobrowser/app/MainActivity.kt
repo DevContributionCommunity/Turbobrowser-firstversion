@@ -35,6 +35,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
@@ -51,6 +52,9 @@ import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.PagerSnapHelper
 import androidx.recyclerview.widget.RecyclerView
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
 import java.net.URLEncoder
 import java.util.UUID
@@ -166,8 +170,8 @@ class MainActivity : AppCompatActivity() {
 
         styleDockAndRecentsChrome()
 
-        tabManager = TabManager(this, webViewContainer) { isIncognito ->
-            createConfiguredWebView(isIncognito)
+        tabManager = TabManager(this, webViewContainer) { isIncognito, profileId ->
+            createConfiguredWebView(isIncognito, profileId)
         }
 
         val initialIntentUrl = intent?.dataString.orEmpty()
@@ -322,7 +326,7 @@ class MainActivity : AppCompatActivity() {
 
         // Dedicated touch handler for the Search/URL bar:
         // Returns true on ACTION_DOWN so Android's EditText cursor/handle/Paste menu NEVER triggers while holding.
-        // Clean short tap opens the keyboard; Activity.dispatchTouchEvent handles the 4s hold everywhere on the dock.
+        // Clean short tap opens the keyboard; Activity.dispatchTouchEvent handles the 0.35s hold everywhere on the dock.
         urlInput.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> true
@@ -386,8 +390,8 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * Intercepts ALL touches at the Activity level BEFORE any child view sees them.
-     * Guarantees that holding ANYWHERE on the bottom nav dock (Home, Search bar, Refresh, Tabs, Menu,
-     * gaps, or outer margins) for 4 seconds ALWAYS opens the Recent Tabs switcher — no exceptions.
+     * Guarantees that holding ANYWHERE on the bottom nav dock (Menu, Tabs, Search bar, Refresh, Home,
+     * gaps, or outer margins) for 0.35 seconds ALWAYS opens the Recent Tabs switcher — no exceptions.
      */
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (!isRecentsOpen) {
@@ -565,9 +569,46 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun safeProfileName(raw: String): String {
+        val cleaned = raw.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        if (cleaned.isBlank() || cleaned.equals("Default", ignoreCase = true) || cleaned == "default") {
+            return "default"
+        }
+        return cleaned.take(40)
+    }
+
+    private fun profileColorFor(profileId: String): Int {
+        val palette = intArrayOf(
+            Color.parseColor("#10B981"),
+            Color.parseColor("#F59E0B"),
+            Color.parseColor("#EC4899"),
+            Color.parseColor("#06B6D4"),
+            Color.parseColor("#F97316"),
+            Color.parseColor("#8B5CF6")
+        )
+        val idx = (profileId.hashCode() and Int.MAX_VALUE) % palette.size
+        return palette[idx]
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
-    private fun createConfiguredWebView(isIncognito: Boolean): WebView {
+    private fun createConfiguredWebView(isIncognito: Boolean, profileId: String = "default"): WebView {
         val webView = BackgroundWebView(this) { store.backgroundPlayEnabled }
+
+        // Bind isolated WebView profile BEFORE any loadUrl() or CookieManager access
+        val safeName = safeProfileName(profileId)
+        var appliedIsolatedProfile = false
+        if (!isIncognito && safeName != "default" && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            try {
+                val profile = ProfileStore.getInstance().getOrCreateProfile(safeName)
+                WebViewCompat.setProfile(webView, safeName)
+                profile.cookieManager.setAcceptCookie(true)
+                profile.cookieManager.setAcceptThirdPartyCookies(webView, true)
+                appliedIsolatedProfile = true
+            } catch (_: Exception) {
+                appliedIsolatedProfile = false
+            }
+        }
+
         val settings = webView.settings
 
         settings.javaScriptEnabled = true
@@ -590,7 +631,12 @@ class MainActivity : AppCompatActivity() {
                 "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
         }
 
-        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, !isIncognito)
+        if (!appliedIsolatedProfile) {
+            try {
+                CookieManager.getInstance().setAcceptThirdPartyCookies(webView, !isIncognito)
+            } catch (_: Exception) {
+            }
+        }
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -696,8 +742,17 @@ class MainActivity : AppCompatActivity() {
                 resultMsg: Message?
             ): Boolean {
                 if (store.popupBlockEnabled && !isUserGesture) return false
-                val sourceIncognito = tabManager.tabs.find { it.webView === view }?.isIncognito ?: false
-                val newTab = tabManager.createTab(initialUrl = "", isIncognito = sourceIncognito, switchToTab = true)
+                val parentTab = tabManager.tabs.find { it.webView === view }
+                val sourceIncognito = parentTab?.isIncognito ?: false
+                val sourceProfileId = parentTab?.profileId ?: "default"
+                val sourceProfileLabel = parentTab?.profileLabel ?: ""
+                val newTab = tabManager.createTab(
+                    initialUrl = "",
+                    isIncognito = sourceIncognito,
+                    switchToTab = true,
+                    profileId = sourceProfileId,
+                    profileLabel = sourceProfileLabel
+                )
                 newTab.showingHome = false
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                 transport.webView = newTab.webView
@@ -745,6 +800,31 @@ class MainActivity : AppCompatActivity() {
                 false
             }
         }
+    }
+
+    private fun navigateSite(site: QuickSite) {
+        val target = resolveInputToUrl(site.url)
+        val siteProfile = safeProfileName(site.profileId)
+        val active = tabManager.activeTab
+        if (active != null && !active.isIncognito && safeProfileName(active.profileId) == siteProfile) {
+            active.url = target
+            active.showingHome = false
+            active.title = FaviconLoader.hostOf(target).ifBlank { site.name }
+            active.previewBitmap?.recycle()
+            active.previewBitmap = null
+            active.webView.loadUrl(target)
+        } else {
+            // Never mix logins across profiles: open a dedicated WebView bound to site.profileId
+            tabManager.createTab(
+                initialUrl = target,
+                isIncognito = false,
+                switchToTab = true,
+                profileId = siteProfile,
+                profileLabel = site.profileLabel
+            )
+        }
+        urlInput.clearFocus()
+        syncUi()
     }
 
     private fun navigateActiveTab(rawInput: String) {
@@ -847,12 +927,17 @@ class MainActivity : AppCompatActivity() {
                     val site = sites[index]
                     cell.isClickable = true
                     cell.isFocusable = true
-                    cell.setOnClickListener { navigateActiveTab(site.url) }
+                    cell.setOnClickListener { navigateSite(site) }
                     cell.setOnLongClickListener {
                         cell.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        val profileNote = if (site.profileId != "default" && site.profileLabel.isNotBlank()) {
+                            " (${site.profileLabel})"
+                        } else {
+                            ""
+                        }
                         AlertDialog.Builder(this)
                             .setTitle("Remove shortcut?")
-                            .setMessage("Remove ${site.name} from Speed Dial?")
+                            .setMessage("Remove ${site.name}$profileNote from Speed Dial?")
                             .setPositiveButton("Remove") { _, _ ->
                                 val updated = store.getQuickSites().filterNot { it.id == site.id }
                                 store.saveQuickSites(updated)
@@ -861,6 +946,10 @@ class MainActivity : AppCompatActivity() {
                             .setNegativeButton("Cancel", null)
                             .show()
                         true
+                    }
+
+                    val iconWrapper = FrameLayout(this).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(64), dp(62))
                     }
 
                     val iconFrame = FrameLayout(this).apply {
@@ -872,7 +961,9 @@ class MainActivity : AppCompatActivity() {
                             setColor(FaviconLoader.brandColorFor(site.url.ifBlank { site.name }))
                             setStroke(dp(1), Color.parseColor("#22FFFFFF"))
                         }
-                        layoutParams = LinearLayout.LayoutParams(dp(58), dp(58))
+                        layoutParams = FrameLayout.LayoutParams(dp(58), dp(58)).apply {
+                            gravity = Gravity.CENTER
+                        }
                     }
 
                     val letterFallback = TextView(this).apply {
@@ -899,6 +990,33 @@ class MainActivity : AppCompatActivity() {
 
                     iconFrame.addView(letterFallback)
                     iconFrame.addView(faviconView)
+                    iconWrapper.addView(iconFrame)
+
+                    if (safeProfileName(site.profileId) != "default") {
+                        val badgeLabel = site.profileLabel.trim().ifBlank { "A2" }.take(2).uppercase()
+                        val accountBadge = TextView(this).apply {
+                            text = badgeLabel
+                            textSize = 8.5f
+                            gravity = Gravity.CENTER
+                            setTextColor(Color.WHITE)
+                            setTypeface(typeface, android.graphics.Typeface.BOLD)
+                            elevation = dp(4).toFloat()
+                            background = GradientDrawable().apply {
+                                shape = GradientDrawable.RECTANGLE
+                                cornerRadius = dp(9).toFloat()
+                                setColor(profileColorFor(site.profileId))
+                                setStroke(dp(1), Color.parseColor("#0B0F17"))
+                            }
+                            setPadding(dp(4), dp(1), dp(4), dp(1))
+                            layoutParams = FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.WRAP_CONTENT,
+                                dp(18)
+                            ).apply {
+                                gravity = Gravity.TOP or Gravity.END
+                            }
+                        }
+                        iconWrapper.addView(accountBadge)
+                    }
 
                     FaviconLoader.loadInto(site.url, faviconView) {
                         iconFrame.background = GradientDrawable().apply {
@@ -921,10 +1039,10 @@ class MainActivity : AppCompatActivity() {
                         layoutParams = LinearLayout.LayoutParams(
                             LinearLayout.LayoutParams.MATCH_PARENT,
                             LinearLayout.LayoutParams.WRAP_CONTENT
-                        ).apply { topMargin = dp(7) }
+                        ).apply { topMargin = dp(5) }
                     }
 
-                    cell.addView(iconFrame)
+                    cell.addView(iconWrapper)
                     cell.addView(label)
                 } else if (index == sites.size) {
                     // Clean "+ Add" dashed squircle tile right inside the grid
@@ -1077,10 +1195,23 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 24, 48, 12)
         }
-        val nameInput = EditText(this).apply { hint = "Website name (e.g. Cricbuzz)" }
-        val urlField = EditText(this).apply { hint = "URL (e.g. https://cricbuzz.com)" }
+        val nameInput = EditText(this).apply { hint = "Website name (e.g. Google Work)" }
+        val urlField = EditText(this).apply { hint = "URL (e.g. https://google.com)" }
+        val separateCheck = CheckBox(this).apply {
+            text = "Separate account login (own cookies & Gmail)"
+            setPadding(0, 16, 0, 8)
+        }
+        val accountLabelInput = EditText(this).apply {
+            hint = "Account label (optional, e.g. Work, A2)"
+            visibility = View.GONE
+        }
+        separateCheck.setOnCheckedChangeListener { _, isChecked ->
+            accountLabelInput.visibility = if (isChecked) View.VISIBLE else View.GONE
+        }
         layout.addView(nameInput)
         layout.addView(urlField)
+        layout.addView(separateCheck)
+        layout.addView(accountLabelInput)
 
         AlertDialog.Builder(this)
             .setTitle("Add Quick Site")
@@ -1090,10 +1221,41 @@ class MainActivity : AppCompatActivity() {
                 val rawUrl = urlField.text.toString().trim()
                 if (name.isNotEmpty() && rawUrl.isNotEmpty()) {
                     val normalized = if (rawUrl.startsWith("http")) rawUrl else "https://$rawUrl"
+                    val isSeparate = separateCheck.isChecked
+                    val profileId = if (isSeparate) "acct_${System.currentTimeMillis()}" else "default"
+                    val profileLabel = if (isSeparate) {
+                        accountLabelInput.text.toString().trim().ifBlank { "A${store.nextAccountNumber()}" }
+                    } else {
+                        ""
+                    }
                     val updated = store.getQuickSites()
-                    updated.add(0, QuickSite(UUID.randomUUID().toString(), name, normalized))
+                    updated.add(
+                        0,
+                        QuickSite(
+                            id = UUID.randomUUID().toString(),
+                            name = name,
+                            url = normalized,
+                            profileId = profileId,
+                            profileLabel = profileLabel
+                        )
+                    )
                     store.saveQuickSites(updated)
                     renderQuickSites()
+                    if (isSeparate) {
+                        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                            Toast.makeText(
+                                this,
+                                "Separate account profile '$profileLabel' ready",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            Toast.makeText(
+                                this,
+                                "Update Android System WebView to enable separate logins",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
                 }
             }
             .setNegativeButton("Cancel", null)
@@ -1111,6 +1273,7 @@ class MainActivity : AppCompatActivity() {
 
         val options = arrayOf(
             "New Tab",
+            "New Separate Account Tab",
             "New Private Tab",
             if (isSaved) "Remove Bookmark" else "Bookmark This Page",
             "Go Back (Previous Site)",
@@ -1132,10 +1295,28 @@ class MainActivity : AppCompatActivity() {
                         syncUi()
                     }
                     1 -> {
+                        val acctNum = store.nextAccountNumber()
+                        val label = "A$acctNum"
+                        val profileId = "acct_${System.currentTimeMillis()}"
+                        tabManager.createTab(
+                            initialUrl = "",
+                            isIncognito = false,
+                            switchToTab = true,
+                            profileId = profileId,
+                            profileLabel = label
+                        )
+                        syncUi()
+                        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                            Toast.makeText(this, "Separate account tab ($label) ready", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(this, "Update Android System WebView to enable separate logins", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    2 -> {
                         tabManager.createTab(isIncognito = true, switchToTab = true)
                         syncUi()
                     }
-                    2 -> {
+                    3 -> {
                         if (active != null && hasUrl) {
                             val saved = store.toggleBookmark(active.title, active.url)
                             Toast.makeText(this, if (saved) "Bookmark saved" else "Bookmark removed", Toast.LENGTH_SHORT).show()
@@ -1143,7 +1324,7 @@ class MainActivity : AppCompatActivity() {
                             Toast.makeText(this, "Open a website first to bookmark", Toast.LENGTH_SHORT).show()
                         }
                     }
-                    3 -> {
+                    4 -> {
                         if (active != null && active.showingHome && hasUrl) {
                             active.showingHome = false
                             syncUi()
@@ -1154,7 +1335,7 @@ class MainActivity : AppCompatActivity() {
                             Toast.makeText(this, "No previous page", Toast.LENGTH_SHORT).show()
                         }
                     }
-                    4 -> {
+                    5 -> {
                         if (active?.webView?.canGoForward() == true) {
                             active.showingHome = false
                             active.webView.goForward()
@@ -1163,26 +1344,26 @@ class MainActivity : AppCompatActivity() {
                             Toast.makeText(this, "No forward page", Toast.LENGTH_SHORT).show()
                         }
                     }
-                    5 -> showEntriesDialog("Bookmarks", store.getBookmarks(), isHistory = false)
-                    6 -> showEntriesDialog("History", store.getHistory(), isHistory = true)
-                    7 -> {
+                    6 -> showEntriesDialog("Bookmarks", store.getBookmarks(), isHistory = false)
+                    7 -> showEntriesDialog("History", store.getHistory(), isHistory = true)
+                    8 -> {
                         store.adBlockEnabled = !store.adBlockEnabled
                         Toast.makeText(this, "Ad Shield ${if (store.adBlockEnabled) "ON" else "OFF"} — reload page to apply", Toast.LENGTH_SHORT).show()
                     }
-                    8 -> {
+                    9 -> {
                         store.popupBlockEnabled = !store.popupBlockEnabled
                         Toast.makeText(this, "Pop-up Blocker ${if (store.popupBlockEnabled) "ON" else "OFF"}", Toast.LENGTH_SHORT).show()
                     }
-                    9 -> {
+                    10 -> {
                         store.backgroundPlayEnabled = !store.backgroundPlayEnabled
                         if (store.backgroundPlayEnabled) requestNotificationPermissionIfNeeded() else stopBackgroundService()
                         Toast.makeText(this, "Background Play ${if (store.backgroundPlayEnabled) "ON" else "OFF"}", Toast.LENGTH_SHORT).show()
                     }
-                    10 -> {
+                    11 -> {
                         store.desktopMode = !store.desktopMode
                         Toast.makeText(this, "Desktop mode updated — open a new tab or reload", Toast.LENGTH_SHORT).show()
                     }
-                    11 -> showAddSiteDialog()
+                    12 -> showAddSiteDialog()
                 }
             }
             .show()
@@ -1387,8 +1568,11 @@ class MainActivity : AppCompatActivity() {
             val isActive = position == tabManager.activeIndex
             val hasSite = tab.url.isNotBlank() && tab.url != "about:blank"
             val host = if (hasSite) FaviconLoader.hostOf(tab.url).ifBlank { tab.url } else "Speed Dial Home"
+            val isSeparateProfile = !tab.isIncognito && safeProfileName(tab.profileId) != "default"
             val badgeColor = if (tab.isIncognito) {
                 ContextCompat.getColor(this@MainActivity, R.color.tb_incognito)
+            } else if (isSeparateProfile) {
+                profileColorFor(tab.profileId)
             } else if (hasSite) {
                 FaviconLoader.brandColorFor(tab.url)
             } else {
@@ -1406,7 +1590,11 @@ class MainActivity : AppCompatActivity() {
                 cornerRadius = dp(8).toFloat()
                 setColor(badgeColor)
             }
-            holder.iconBadgeText.text = if (tab.isIncognito) "P" else safeTitle.trim().firstOrNull()?.uppercase() ?: "T"
+            holder.iconBadgeText.text = when {
+                tab.isIncognito -> "P"
+                isSeparateProfile && tab.profileLabel.isNotBlank() -> tab.profileLabel.take(2).uppercase()
+                else -> safeTitle.trim().firstOrNull()?.uppercase() ?: "T"
+            }
             holder.iconBadgeText.visibility = View.VISIBLE
             holder.iconBadgeImg.setImageDrawable(null)
             holder.iconBadgeImg.visibility = View.GONE
@@ -1439,7 +1627,18 @@ class MainActivity : AppCompatActivity() {
                 holder.fallbackIcon.setImageResource(R.drawable.ic_launcher_turbo)
             }
 
-            holder.titleView.text = if (tab.isIncognito) "Private · $safeTitle" else safeTitle
+            holder.titleView.text = when {
+                tab.isIncognito -> "Private · $safeTitle"
+                isSeparateProfile && tab.profileLabel.isNotBlank() -> "${tab.profileLabel} · $safeTitle"
+                else -> safeTitle
+            }
+
+            val strokeColor = when {
+                isActive && isSeparateProfile -> profileColorFor(tab.profileId)
+                isActive -> ContextCompat.getColor(this@MainActivity, R.color.tb_accent)
+                isSeparateProfile -> profileColorFor(tab.profileId)
+                else -> Color.parseColor("#334155")
+            }
 
             holder.previewFrame.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
@@ -1447,7 +1646,7 @@ class MainActivity : AppCompatActivity() {
                 setColor(ContextCompat.getColor(this@MainActivity, R.color.tb_surface))
                 setStroke(
                     dp(if (isActive) 2 else 1),
-                    if (isActive) ContextCompat.getColor(this@MainActivity, R.color.tb_accent) else Color.parseColor("#334155")
+                    strokeColor
                 )
             }
 
@@ -1603,7 +1802,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val REQUEST_NOTIFICATIONS = 2001
-        private const val HOLD_OPEN_TABS_MS = 500L
-        private const val HOLD_VISUAL_DELAY_MS = 90L
+        private const val HOLD_OPEN_TABS_MS = 350L
+        private const val HOLD_VISUAL_DELAY_MS = 70L
     }
 }
