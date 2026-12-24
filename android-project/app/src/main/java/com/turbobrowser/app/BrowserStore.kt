@@ -30,6 +30,16 @@ data class SavedEntry(
     val timestamp: Long
 )
 
+data class SavedTabState(
+    val id: String,
+    val title: String,
+    val url: String,
+    val profileId: String,
+    val profileLabel: String,
+    val isDesktopMode: Boolean,
+    val showingHome: Boolean
+)
+
 class BrowserStore(context: Context) {
     private val prefs = context.getSharedPreferences("turbobrowser_store", Context.MODE_PRIVATE)
 
@@ -281,6 +291,30 @@ class BrowserStore(context: Context) {
         return true
     }
 
+    fun saveGroupSiteOrder(groupId: String, orderedIds: List<String>) {
+        if (orderedIds.isEmpty()) return
+        val allSites = getQuickSites()
+        val groupIndices = allSites.indices.filter { allSites[it].groupId == groupId }
+        if (groupIndices.size <= 1) return
+        val byId = groupIndices.map { allSites[it] }.associateBy { it.id }
+        val reordered = mutableListOf<QuickSite>()
+        for (id in orderedIds) {
+            byId[id]?.let { reordered.add(it) }
+        }
+        // Keep any site that might not be in orderedIds safely at the end
+        for (idx in groupIndices) {
+            val s = allSites[idx]
+            if (reordered.none { it.id == s.id }) {
+                reordered.add(s)
+            }
+        }
+        if (reordered.size != groupIndices.size) return
+        for (i in groupIndices.indices) {
+            allSites[groupIndices[i]] = reordered[i]
+        }
+        saveQuickSites(allSites)
+    }
+
     fun clearAllSpacesAndApps() {
         saveAccountGroups(emptyList())
         saveQuickSites(emptyList())
@@ -338,6 +372,55 @@ class BrowserStore(context: Context) {
 
     fun clearHistory() {
         prefs.edit().remove("history").apply()
+    }
+
+    fun saveOpenTabs(tabs: List<SavedTabState>, activeIndex: Int, flush: Boolean = false) {
+        val arr = JSONArray()
+        for (t in tabs) {
+            arr.put(
+                JSONObject()
+                    .put("id", t.id)
+                    .put("title", t.title)
+                    .put("url", t.url)
+                    .put("profileId", t.profileId)
+                    .put("profileLabel", t.profileLabel)
+                    .put("isDesktopMode", t.isDesktopMode)
+                    .put("showingHome", t.showingHome)
+            )
+        }
+        val editor = prefs.edit()
+            .putString("saved_open_tabs", arr.toString())
+            .putInt("saved_active_tab_index", activeIndex.coerceAtLeast(0))
+        if (flush) {
+            editor.commit()
+        } else {
+            editor.apply()
+        }
+    }
+
+    fun loadSavedTabs(): Pair<List<SavedTabState>, Int> {
+        val raw = prefs.getString("saved_open_tabs", null) ?: return Pair(emptyList(), 0)
+        val savedActive = prefs.getInt("saved_active_tab_index", 0)
+        val list = mutableListOf<SavedTabState>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                list.add(
+                    SavedTabState(
+                        id = obj.optString("id", "tab_$i"),
+                        title = obj.optString("title", "New Tab"),
+                        url = obj.optString("url", ""),
+                        profileId = obj.optString("profileId", "default").ifBlank { "default" },
+                        profileLabel = obj.optString("profileLabel", ""),
+                        isDesktopMode = obj.optBoolean("isDesktopMode", false),
+                        showingHome = obj.optBoolean("showingHome", true)
+                    )
+                )
+            }
+        } catch (_: Exception) {
+        }
+        return Pair(list, savedActive.coerceIn(0, (list.size - 1).coerceAtLeast(0)))
     }
 
     private fun readEntries(key: String): MutableList<SavedEntry> {

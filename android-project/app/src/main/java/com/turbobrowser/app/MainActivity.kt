@@ -74,6 +74,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var urlInputContainer: LinearLayout
     private lateinit var btnReload: ImageButton
     private lateinit var btnPageMenu: ImageButton
+    private lateinit var btnHomeEdit: ImageButton
+    private var homeEditMode = false
+    private val groupScrollPositions = mutableMapOf<String, Int>()
     private lateinit var pageProgress: ProgressBar
     private lateinit var webViewContainer: FrameLayout
     private lateinit var homeScreen: View
@@ -187,6 +190,7 @@ class MainActivity : AppCompatActivity() {
         urlInputContainer = findViewById(R.id.urlInputContainer)
         btnReload = findViewById(R.id.btnReload)
         btnPageMenu = findViewById(R.id.btnPageMenu)
+        btnHomeEdit = findViewById(R.id.btnHomeEdit)
         pageProgress = findViewById(R.id.pageProgress)
         webViewContainer = findViewById(R.id.webViewContainer)
         homeScreen = findViewById(R.id.homeScreen)
@@ -224,15 +228,28 @@ class MainActivity : AppCompatActivity() {
             createConfiguredWebView(isIncognito, profileId)
         }
 
+        val (savedTabs, savedActiveIdx) = store.loadSavedTabs()
+        val restored = tabManager.restoreTabs(savedTabs, savedActiveIdx)
         val initialIntentUrl = intent?.dataString.orEmpty()
-        tabManager.createTab(
-            initialUrl = if (store.desktopMode && initialIntentUrl.isNotBlank()) toDesktopUrl(initialIntentUrl) else initialIntentUrl,
-            isIncognito = false,
-            initialDesktopMode = store.desktopMode
-        )
+        if (initialIntentUrl.isNotBlank()) {
+            tabManager.createTab(
+                initialUrl = if (store.desktopMode) toDesktopUrl(initialIntentUrl) else initialIntentUrl,
+                isIncognito = false,
+                switchToTab = true,
+                initialDesktopMode = store.desktopMode
+            )
+            persistOpenTabs()
+        } else if (!restored) {
+            tabManager.createTab(
+                initialUrl = "",
+                isIncognito = false,
+                initialDesktopMode = store.desktopMode
+            )
+        }
 
         setupRecentsCarousel()
         setupControls()
+        updateHomeEditButtonUi()
         renderQuickSites()
         syncUi()
 
@@ -349,6 +366,7 @@ class MainActivity : AppCompatActivity() {
                 if (tab != null && tab.url.isNotBlank() && tab.url != "about:blank") {
                     tab.showingHome = false
                 }
+                persistOpenTabs()
                 syncUi()
                 closeRecentsOverlay()
             },
@@ -358,6 +376,7 @@ class MainActivity : AppCompatActivity() {
                 updateMiniStripPadding()
                 recentsAdapter.notifyDataSetChanged()
                 recentsMiniAdapter.notifyDataSetChanged()
+                persistOpenTabs()
                 syncUi()
             }
         )
@@ -378,6 +397,7 @@ class MainActivity : AppCompatActivity() {
                 if (tab != null && tab.url.isNotBlank() && tab.url != "about:blank") {
                     tab.showingHome = false
                 }
+                persistOpenTabs()
                 syncUi()
                 closeRecentsOverlay()
             } else {
@@ -482,6 +502,7 @@ class MainActivity : AppCompatActivity() {
 
         recentsCloseAllBtn.setOnClickListener {
             tabManager.closeAllTabs()
+            persistOpenTabs(flush = true)
             syncUi()
             closeRecentsOverlay()
             Toast.makeText(this, "All tabs closed", Toast.LENGTH_SHORT).show()
@@ -490,6 +511,7 @@ class MainActivity : AppCompatActivity() {
         recentsNewTabBtn.setOnClickListener {
             tabManager.restoreAllWebViewsToContainer()
             tabManager.createTab(initialUrl = "", isIncognito = false, switchToTab = true)
+            persistOpenTabs()
             syncUi()
             closeRecentsOverlay()
         }
@@ -640,6 +662,7 @@ class MainActivity : AppCompatActivity() {
                             }
                             bottomBar.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                             tabManager.switchTo(nextIdx)
+                            persistOpenTabs()
                             syncUi()
                             return true
                         }
@@ -1025,6 +1048,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        persistOpenTabs(flush = true)
         val hasActivePage = !tabManager.activeTab?.url.isNullOrBlank() && tabManager.activeTab?.url != "about:blank"
         if (store.backgroundPlayEnabled && hasActivePage && !isFinishing) {
             startBackgroundServiceIfAllowed()
@@ -1032,6 +1056,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        persistOpenTabs(flush = true)
         uiHandler.removeCallbacksAndMessages(null)
         stopBackgroundService()
         super.onDestroy()
@@ -1042,6 +1067,7 @@ class MainActivity : AppCompatActivity() {
         val incomingUrl = intent.dataString
         if (!incomingUrl.isNullOrBlank()) {
             tabManager.createTab(initialUrl = incomingUrl, isIncognito = false, switchToTab = true)
+            persistOpenTabs()
             syncUi()
         }
     }
@@ -1224,7 +1250,10 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         tab.title = FaviconLoader.hostOf(url).ifBlank { url }
                     }
-                    if (!tab.isIncognito) store.addHistory(tab.title, tab.url)
+                    if (!tab.isIncognito) {
+                        store.addHistory(tab.title, tab.url)
+                        persistOpenTabs()
+                    }
                     if (tab.isDesktopMode) {
                         view?.evaluateJavascript(DESKTOP_VIEWPORT_JS, null)
                     }
@@ -1296,6 +1325,7 @@ class MainActivity : AppCompatActivity() {
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                 transport.webView = newTab.webView
                 resultMsg.sendToTarget()
+                if (!newTab.isIncognito) persistOpenTabs()
                 syncUi()
                 return true
             }
@@ -1315,6 +1345,7 @@ class MainActivity : AppCompatActivity() {
             } else if (active.url.isNotBlank() && active.url != "about:blank") {
                 active.showingHome = false
             }
+            persistOpenTabs()
             syncUi()
         }
 
@@ -1328,6 +1359,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnPageMenu.setOnClickListener { showPageMenu() }
+        btnHomeEdit.setOnClickListener { toggleHomeEditMode() }
         findViewById<ImageButton>(R.id.btnHomeSettings).setOnClickListener { showSettingsHubDialog() }
 
         urlInput.setOnEditorActionListener { _, actionId, event ->
@@ -1414,6 +1446,7 @@ class MainActivity : AppCompatActivity() {
         tab.previewBitmap = null
         tab.webView.stopLoading()
         tab.webView.loadUrl(targetUrl, mapOf("Cache-Control" to "no-cache", "Pragma" to "no-cache"))
+        persistOpenTabs()
         syncUi()
     }
 
@@ -1427,17 +1460,23 @@ class MainActivity : AppCompatActivity() {
         }
         val siteProfile = safeProfileName(resolvedProfileId)
         val active = tabManager.activeTab
-        if (active != null && !active.isIncognito && safeProfileName(active.profileId) == siteProfile) {
+        val activeIsEmptyBlank = active != null &&
+            !active.isIncognito &&
+            (active.url.isBlank() || active.url == "about:blank") &&
+            active.pendingUrl.isBlank() &&
+            safeProfileName(active.profileId) == siteProfile
+
+        if (activeIsEmptyBlank && active != null) {
             val target = if (active.isDesktopMode) toDesktopUrl(rawTarget) else rawTarget
             active.url = target
             active.showingHome = false
             active.title = FaviconLoader.hostOf(target).ifBlank { site.name }
-            active.previewBitmap?.recycle()
             active.previewBitmap = null
             active.webView.loadUrl(target)
         } else {
             val target = if (store.desktopMode) toDesktopUrl(rawTarget) else rawTarget
-            // Never mix logins across profiles: open a dedicated WebView bound to group/site profileId
+            // Always create a dedicated tab per app shortcut so pressing Back returns cleanly to Home
+            // instead of navigating backwards into a previously opened app in the same account.
             tabManager.createTab(
                 initialUrl = target,
                 isIncognito = false,
@@ -1447,6 +1486,7 @@ class MainActivity : AppCompatActivity() {
                 initialDesktopMode = store.desktopMode
             )
         }
+        persistOpenTabs()
         urlInput.clearFocus()
         syncUi()
     }
@@ -1458,9 +1498,9 @@ class MainActivity : AppCompatActivity() {
         active.url = target
         active.showingHome = false
         active.title = FaviconLoader.hostOf(target).ifBlank { target }
-        active.previewBitmap?.recycle()
         active.previewBitmap = null
         active.webView.loadUrl(target)
+        persistOpenTabs()
         urlInput.clearFocus()
         syncUi()
     }
@@ -1478,11 +1518,10 @@ class MainActivity : AppCompatActivity() {
         if (!active.showingHome && active.webView.canGoBack()) {
             active.webView.goBack()
         } else if (!active.showingHome && active.url.isNotBlank()) {
-            // Keep snapshot & full WebView history intact — NEVER destroy it with about:blank!
+            // Keep snapshot & full WebView history intact — return cleanly to Home
             tabManager.captureActiveSnapshot()
             active.showingHome = true
-        } else if (active.showingHome && active.url.isNotBlank()) {
-            finish()
+            persistOpenTabs()
         } else {
             finish()
         }
@@ -1688,6 +1727,8 @@ class MainActivity : AppCompatActivity() {
                     setStroke(dp(1), withAlpha(groupColor, 205))
                 }
                 elevation = dp(3).toFloat()
+                clipChildren = false
+                clipToPadding = false
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1697,6 +1738,8 @@ class MainActivity : AppCompatActivity() {
             val hScroll = HorizontalScrollView(this).apply {
                 isHorizontalScrollBarEnabled = false
                 overScrollMode = View.OVER_SCROLL_NEVER
+                clipChildren = false
+                clipToPadding = false
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.WRAP_CONTENT
@@ -1706,6 +1749,8 @@ class MainActivity : AppCompatActivity() {
             val rowStrip = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.TOP
+                clipChildren = false
+                clipToPadding = false
                 setPadding(dp(10), dp(10), dp(10), dp(10))
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1713,7 +1758,12 @@ class MainActivity : AppCompatActivity() {
                 )
             }
 
-            for (site in groupSites) {
+            val orderedSiteIds = groupSites.map { it.id }.toMutableList()
+            val appCells = mutableListOf<View>()
+            val slotStepPx = dp(72).toFloat()
+            val accentColor = ContextCompat.getColor(this, R.color.tb_accent)
+
+            groupSites.forEachIndexed { startIdx, site ->
                 val cell = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_HORIZONTAL
@@ -1723,10 +1773,12 @@ class MainActivity : AppCompatActivity() {
                     layoutParams = LinearLayout.LayoutParams(dp(68), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                         marginEnd = dp(4)
                     }
-                    setOnClickListener { navigateSite(site) }
-                    setOnLongClickListener {
-                        cellLongPressOptions(site)
-                        true
+                    setOnClickListener {
+                        if (homeEditMode) {
+                            showEditSiteDialog(site)
+                        } else {
+                            navigateSite(site)
+                        }
                     }
                 }
 
@@ -1736,7 +1788,11 @@ class MainActivity : AppCompatActivity() {
                         shape = GradientDrawable.RECTANGLE
                         cornerRadius = dp(15).toFloat()
                         setColor(FaviconLoader.brandColorFor(site.url.ifBlank { site.name }))
-                        setStroke(dp(1), withAlpha(groupColor, 110))
+                        if (homeEditMode) {
+                            setStroke(dp(2), accentColor, dp(4).toFloat(), dp(3).toFloat())
+                        } else {
+                            setStroke(dp(1), withAlpha(groupColor, 110))
+                        }
                     }
                     layoutParams = LinearLayout.LayoutParams(dp(50), dp(50))
                 }
@@ -1771,7 +1827,11 @@ class MainActivity : AppCompatActivity() {
                         shape = GradientDrawable.RECTANGLE
                         cornerRadius = dp(15).toFloat()
                         setColor(Color.WHITE)
-                        setStroke(dp(1), withAlpha(groupColor, 120))
+                        if (homeEditMode) {
+                            setStroke(dp(2), accentColor, dp(4).toFloat(), dp(3).toFloat())
+                        } else {
+                            setStroke(dp(1), withAlpha(groupColor, 120))
+                        }
                     }
                     letterFallback.visibility = View.GONE
                     faviconView.visibility = View.VISIBLE
@@ -1792,7 +1852,20 @@ class MainActivity : AppCompatActivity() {
 
                 cell.addView(iconFrame)
                 cell.addView(label)
+                appCells.add(cell)
                 rowStrip.addView(cell)
+
+                // Launcher-style hold-and-drag reordering inside this account row (no popup menu!)
+                attachHoldDragReorder(
+                    cell = cell,
+                    startIdx = startIdx,
+                    site = site,
+                    groupId = group.id,
+                    hScroll = hScroll,
+                    appCells = appCells,
+                    orderedSiteIds = orderedSiteIds,
+                    slotStepPx = slotStepPx
+                )
             }
 
             // Always ONE empty dashed + Add icon at the end of EVERY row
@@ -1841,12 +1914,218 @@ class MainActivity : AppCompatActivity() {
             rowStrip.addView(addCell)
 
             hScroll.addView(rowStrip)
+            val savedScroll = groupScrollPositions[group.id] ?: 0
+            if (savedScroll > 0) {
+                hScroll.post { hScroll.scrollTo(savedScroll, 0) }
+            }
             cardFrame.addView(hScroll)
             groupWrapper.addView(tabEar)
             groupWrapper.addView(cardFrame)
             quickSitesContainer.addView(groupWrapper)
         }
         renderRecentEntries()
+    }
+
+    private fun toggleHomeEditMode() {
+        homeEditMode = !homeEditMode
+        updateHomeEditButtonUi()
+        renderQuickSites()
+        Toast.makeText(
+            this,
+            if (homeEditMode) "Edit mode ON · Tap any app to edit or remove" else "Edit mode OFF",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun updateHomeEditButtonUi() {
+        val accent = ContextCompat.getColor(this, R.color.tb_accent)
+        val muted = ContextCompat.getColor(this, R.color.tb_text_secondary)
+        if (homeEditMode) {
+            btnHomeEdit.alpha = 1f
+            btnHomeEdit.setColorFilter(accent)
+            btnHomeEdit.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(withAlpha(accent, 42))
+                setStroke(dp(1), withAlpha(accent, 180))
+            }
+        } else {
+            btnHomeEdit.alpha = 0.72f
+            btnHomeEdit.setColorFilter(muted)
+            btnHomeEdit.background = null
+        }
+    }
+
+    private fun persistOpenTabs(flush: Boolean = false) {
+        if (!::tabManager.isInitialized) return
+        val (tabs, activeIdx) = tabManager.exportPersistableTabs()
+        store.saveOpenTabs(tabs, activeIdx, flush)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachHoldDragReorder(
+        cell: View,
+        startIdx: Int,
+        site: QuickSite,
+        groupId: String,
+        hScroll: HorizontalScrollView,
+        appCells: List<View>,
+        orderedSiteIds: MutableList<String>,
+        slotStepPx: Float
+    ) {
+        val touchSlopPx = dp(10).toFloat()
+        val edgeZonePx = dp(44).toFloat()
+        val autoScrollStepPx = dp(7)
+        val scrollLoc = IntArray(2)
+
+        var downRawX = 0f
+        var downRawY = 0f
+        var dragStartRawX = 0f
+        var dragStartScrollX = 0
+        var lastRawX = 0f
+        var currentIdx = startIdx
+        var isDragging = false
+        var pendingHold = false
+
+        fun updatePositions(rawX: Float) {
+            val deltaX = (rawX - dragStartRawX) + (hScroll.scrollX - dragStartScrollX)
+            cell.translationX = deltaX
+            val slotDelta = Math.round(deltaX / slotStepPx)
+            val newIdx = (startIdx + slotDelta).coerceIn(0, appCells.lastIndex)
+            if (newIdx != currentIdx) {
+                currentIdx = newIdx
+                cell.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                appCells.forEachIndexed { idx, sibling ->
+                    if (idx == startIdx) return@forEachIndexed
+                    val targetTx = when {
+                        currentIdx > startIdx && idx in (startIdx + 1)..currentIdx -> -slotStepPx
+                        currentIdx < startIdx && idx in currentIdx until startIdx -> slotStepPx
+                        else -> 0f
+                    }
+                    sibling.animate().translationX(targetTx).setDuration(130).start()
+                }
+            }
+        }
+
+        val autoScrollRunnable = object : Runnable {
+            override fun run() {
+                if (!isDragging) return
+                hScroll.getLocationOnScreen(scrollLoc)
+                val localX = lastRawX - scrollLoc[0]
+                var scrolled = false
+                if (localX < edgeZonePx && hScroll.scrollX > 0) {
+                    hScroll.scrollBy(-autoScrollStepPx, 0)
+                    scrolled = true
+                } else if (localX > hScroll.width - edgeZonePx && hScroll.canScrollHorizontally(1)) {
+                    hScroll.scrollBy(autoScrollStepPx, 0)
+                    scrolled = true
+                }
+                if (scrolled) {
+                    updatePositions(lastRawX)
+                }
+                uiHandler.postDelayed(this, 16L)
+            }
+        }
+
+        val holdStartRunnable = Runnable {
+            if (!pendingHold || isDragging) return@Runnable
+            if (appCells.size <= 1) return@Runnable
+            isDragging = true
+            pendingHold = false
+            dragStartRawX = lastRawX
+            dragStartScrollX = hScroll.scrollX
+            currentIdx = startIdx
+            hScroll.requestDisallowInterceptTouchEvent(true)
+            homeScreen.parent?.requestDisallowInterceptTouchEvent(true)
+            cell.parent?.requestDisallowInterceptTouchEvent(true)
+            cell.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            cell.z = 120f
+            cell.elevation = dp(12).toFloat()
+            cell.animate().scaleX(1.15f).scaleY(1.15f).alpha(0.92f).setDuration(110).start()
+            uiHandler.removeCallbacks(autoScrollRunnable)
+            uiHandler.postDelayed(autoScrollRunnable, 16L)
+        }
+
+        cell.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    lastRawX = event.rawX
+                    pendingHold = true
+                    isDragging = false
+                    uiHandler.removeCallbacks(holdStartRunnable)
+                    uiHandler.postDelayed(holdStartRunnable, APP_DRAG_HOLD_MS)
+                    false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    lastRawX = event.rawX
+                    if (isDragging) {
+                        hScroll.requestDisallowInterceptTouchEvent(true)
+                        updatePositions(event.rawX)
+                        true
+                    } else {
+                        val moved = abs(event.rawX - downRawX) > touchSlopPx || abs(event.rawY - downRawY) > touchSlopPx
+                        if (moved && pendingHold) {
+                            pendingHold = false
+                            uiHandler.removeCallbacks(holdStartRunnable)
+                        }
+                        false
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val wasDragging = isDragging
+                    pendingHold = false
+                    isDragging = false
+                    uiHandler.removeCallbacks(holdStartRunnable)
+                    uiHandler.removeCallbacks(autoScrollRunnable)
+                    hScroll.requestDisallowInterceptTouchEvent(false)
+                    cell.parent?.requestDisallowInterceptTouchEvent(false)
+                    homeScreen.parent?.requestDisallowInterceptTouchEvent(false)
+
+                    if (wasDragging) {
+                        val finalIdx = currentIdx
+                        if (finalIdx != startIdx && startIdx in orderedSiteIds.indices && finalIdx in orderedSiteIds.indices) {
+                            val movedId = orderedSiteIds.removeAt(startIdx)
+                            orderedSiteIds.add(finalIdx, movedId)
+                            store.saveGroupSiteOrder(groupId, orderedSiteIds)
+                            groupScrollPositions[groupId] = hScroll.scrollX
+                            val targetTx = (finalIdx - startIdx) * slotStepPx
+                            cell.animate()
+                                .translationX(targetTx)
+                                .scaleX(1f)
+                                .scaleY(1f)
+                                .alpha(1f)
+                                .setDuration(100)
+                                .withEndAction {
+                                    cell.z = 0f
+                                    cell.elevation = 0f
+                                    renderQuickSites()
+                                }
+                                .start()
+                        } else {
+                            appCells.forEach { sib ->
+                                sib.animate().translationX(0f).setDuration(100).start()
+                            }
+                            cell.animate()
+                                .translationX(0f)
+                                .scaleX(1f)
+                                .scaleY(1f)
+                                .alpha(1f)
+                                .setDuration(110)
+                                .withEndAction {
+                                    cell.z = 0f
+                                    cell.elevation = 0f
+                                }
+                                .start()
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                }
+                else -> false
+            }
+        }
     }
 
     private fun cellLongPressOptions(site: QuickSite) {
@@ -2256,6 +2535,12 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this, "App updated", Toast.LENGTH_SHORT).show()
                 }
             }
+            .setNeutralButton("Remove") { _, _ ->
+                val updated = store.getQuickSites().filterNot { it.id == site.id }
+                store.saveQuickSites(updated)
+                renderQuickSites()
+                Toast.makeText(this, "${site.name} removed", Toast.LENGTH_SHORT).show()
+            }
             .setNegativeButton("Cancel", null)
             .show()
     }
@@ -2441,6 +2726,7 @@ class MainActivity : AppCompatActivity() {
                     0 -> showManageHomeDialog()
                     1 -> {
                         tabManager.createTab(initialUrl = "", isIncognito = false, switchToTab = true, initialDesktopMode = store.desktopMode)
+                        persistOpenTabs()
                         syncUi()
                     }
                     2 -> {
@@ -2455,6 +2741,7 @@ class MainActivity : AppCompatActivity() {
                             profileLabel = label,
                             initialDesktopMode = store.desktopMode
                         )
+                        persistOpenTabs()
                         syncUi()
                         if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
                             Toast.makeText(this, "Separate account tab ($label) ready", Toast.LENGTH_SHORT).show()
@@ -3147,6 +3434,7 @@ class MainActivity : AppCompatActivity() {
         private const val REQUEST_NOTIFICATIONS = 2001
         private const val HOLD_OPEN_TABS_MS = 250L
         private const val HOLD_VISUAL_DELAY_MS = 60L
+        private const val APP_DRAG_HOLD_MS = 250L
         private const val RECENTS_LIVE_REFRESH_MS = 900L
         private const val MINI_CARD_W_DP = 38
         private const val MINI_CARD_H_DP = 54

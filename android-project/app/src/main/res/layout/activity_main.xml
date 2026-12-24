@@ -64,6 +64,22 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content">
 
+                    <!-- Tiny Subtle Edit Toggle Icon — Home Screen ONLY (top-left opposite Settings) -->
+                    <ImageButton
+                        android:id="@+id/btnHomeEdit"
+                        android:layout_width="30dp"
+                        android:layout_height="30dp"
+                        android:layout_gravity="top|start"
+                        android:layout_marginStart="14dp"
+                        android:layout_marginTop="14dp"
+                        android:alpha="0.72"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="Edit home apps"
+                        android:padding="7dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_nav_edit"
+                        android:tint="@color/tb_text_secondary" />
+
                     <!-- Tiny Subtle Settings Gear Icon — Home Screen ONLY (auto-hides when any site opens) -->
                     <ImageButton
                         android:id="@+id/btnHomeSettings"

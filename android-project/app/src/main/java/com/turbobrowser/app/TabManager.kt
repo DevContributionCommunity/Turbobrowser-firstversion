@@ -19,6 +19,7 @@ data class BrowserTab(
     val id: String = UUID.randomUUID().toString(),
     var title: String = "New Tab",
     var url: String = "",
+    var pendingUrl: String = "",
     var showingHome: Boolean = true,
     val isIncognito: Boolean = false,
     val profileId: String = "default",
@@ -47,7 +48,11 @@ class TabManager(
         switchToTab: Boolean = true,
         profileId: String = "default",
         profileLabel: String = "",
-        initialDesktopMode: Boolean = false
+        initialDesktopMode: Boolean = false,
+        initialTitle: String = "",
+        initialShowingHome: Boolean? = null,
+        loadImmediately: Boolean = true,
+        tabId: String = UUID.randomUUID().toString()
     ): BrowserTab {
         captureActiveSnapshot()
         val hasRealUrl = initialUrl.isNotBlank() && initialUrl != "about:blank"
@@ -61,10 +66,19 @@ class TabManager(
         webView.isEnabled = false
         container.addView(webView)
 
+        val resolvedTitle = when {
+            initialTitle.isNotBlank() && initialTitle != "about:blank" -> initialTitle
+            hasRealUrl -> FaviconLoader.hostOf(initialUrl).ifBlank { "Loading..." }
+            isIncognito -> "Private Tab"
+            else -> "New Tab"
+        }
+
         val tab = BrowserTab(
-            title = if (hasRealUrl) FaviconLoader.hostOf(initialUrl).ifBlank { "Loading..." } else if (isIncognito) "Private Tab" else "New Tab",
+            id = tabId,
+            title = resolvedTitle,
             url = if (hasRealUrl) initialUrl else "",
-            showingHome = !hasRealUrl,
+            pendingUrl = if (hasRealUrl && !loadImmediately) initialUrl else "",
+            showingHome = initialShowingHome ?: !hasRealUrl,
             isIncognito = isIncognito,
             profileId = profileId.ifBlank { "default" },
             profileLabel = profileLabel,
@@ -72,13 +86,73 @@ class TabManager(
             webView = webView
         )
         tabs.add(tab)
-        if (switchToTab || activeIndex == -1) {
+        if (switchToTab) {
             switchTo(tabs.lastIndex)
+        } else if (activeIndex == -1) {
+            activeIndex = tabs.lastIndex
+            applyContainerVisibility()
         }
-        if (hasRealUrl) {
+        if (hasRealUrl && loadImmediately) {
             webView.loadUrl(initialUrl)
         }
         return tab
+    }
+
+    fun ensureLoaded(tab: BrowserTab) {
+        val deferred = tab.pendingUrl
+        if (deferred.isNotBlank() && deferred != "about:blank") {
+            tab.pendingUrl = ""
+            tab.webView.loadUrl(deferred)
+        }
+    }
+
+    fun exportPersistableTabs(): Pair<List<SavedTabState>, Int> {
+        val out = mutableListOf<SavedTabState>()
+        var mappedActive = 0
+        tabs.forEachIndexed { idx, tab ->
+            if (tab.isIncognito) return@forEachIndexed
+            val effectiveUrl = tab.url.ifBlank { tab.pendingUrl }
+            if (idx == activeIndex) {
+                mappedActive = out.size
+            }
+            out.add(
+                SavedTabState(
+                    id = tab.id,
+                    title = tab.title,
+                    url = effectiveUrl,
+                    profileId = tab.profileId,
+                    profileLabel = tab.profileLabel,
+                    isDesktopMode = tab.isDesktopMode,
+                    showingHome = tab.showingHome
+                )
+            )
+        }
+        return Pair(out, mappedActive.coerceIn(0, (out.size - 1).coerceAtLeast(0)))
+    }
+
+    fun restoreTabs(saved: List<SavedTabState>, savedActiveIndex: Int): Boolean {
+        if (saved.isEmpty()) return false
+        val targetIdx = savedActiveIndex.coerceIn(0, saved.lastIndex)
+        saved.forEachIndexed { idx, item ->
+            val isTarget = idx == targetIdx
+            val hasRealUrl = item.url.isNotBlank() && item.url != "about:blank"
+            createTab(
+                initialUrl = item.url,
+                isIncognito = false,
+                switchToTab = isTarget,
+                profileId = item.profileId,
+                profileLabel = item.profileLabel,
+                initialDesktopMode = item.isDesktopMode,
+                initialTitle = item.title,
+                initialShowingHome = if (hasRealUrl) item.showingHome else true,
+                // Load active tab immediately (if not showing Home or if it has a URL),
+                // lazily defer inactive tabs so 20+ saved tabs restore instantly!
+                loadImmediately = isTarget && hasRealUrl,
+                tabId = item.id.ifBlank { UUID.randomUUID().toString() }
+            )
+        }
+        switchTo(targetIdx)
+        return true
     }
 
     fun switchTo(index: Int) {
@@ -87,6 +161,8 @@ class TabManager(
             captureActiveSnapshot()
         }
         activeIndex = index
+        val current = tabs[index]
+        ensureLoaded(current)
         applyContainerVisibility()
     }
 
@@ -104,6 +180,7 @@ class TabManager(
     }
 
     fun mountWebViewInto(tab: BrowserTab, targetParent: FrameLayout) {
+        ensureLoaded(tab)
         if (tab.webView.parent !== targetParent) {
             (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
             targetParent.addView(
