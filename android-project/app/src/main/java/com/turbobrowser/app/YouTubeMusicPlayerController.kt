@@ -52,7 +52,9 @@ class YouTubeMusicPlayerController(
     private val audioHost: FrameLayout,
     private val miniPlayerContainer: FrameLayout,
     private val hasWallpaperProvider: () -> Boolean,
-    private val onVisibilityChanged: () -> Unit
+    private val onVisibilityChanged: () -> Unit,
+    private val onTrackStateChanged: (track: MusicTrack?, isPlaying: Boolean) -> Unit,
+    private val onRequestNotificationPermission: () -> Unit
 ) {
 
     enum class MusicTab { FEED, SEARCH, LIKES }
@@ -60,6 +62,8 @@ class YouTubeMusicPlayerController(
     private val mainHandler = Handler(Looper.getMainLooper())
     private var audioWebView: WebView? = null
     private var uiBuilt = false
+    private var lastNotifiedVideoId: String = ""
+    private var lastNotifiedPlaying: Boolean = false
 
     var isOpen: Boolean = false
         private set
@@ -194,6 +198,17 @@ class YouTubeMusicPlayerController(
         return true
     }
 
+    fun onHostPause() {
+        // Keep audioWebView alive so playback continues uninterrupted when screen turns off or app goes to background
+        if (currentTrack != null && isPlaying) {
+            try {
+                audioWebView?.onResume()
+                audioWebView?.resumeTimers()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     fun onHostResume() {
         try {
             audioWebView?.onResume()
@@ -210,6 +225,31 @@ class YouTubeMusicPlayerController(
         }
         audioWebView = null
         mainHandler.removeCallbacksAndMessages(null)
+    }
+
+    fun mediaTogglePlayPause() {
+        mainHandler.post { togglePlayPause() }
+    }
+
+    fun mediaNext() {
+        mainHandler.post { playNext() }
+    }
+
+    fun mediaPrev() {
+        mainHandler.post { playPrev() }
+    }
+
+    fun stopPlayback() {
+        mainHandler.post { stopAndDismiss() }
+    }
+
+    private fun emitTrackState(force: Boolean = false) {
+        val vid = currentTrack?.videoId.orEmpty()
+        if (force || vid != lastNotifiedVideoId || isPlaying != lastNotifiedPlaying) {
+            lastNotifiedVideoId = vid
+            lastNotifiedPlaying = isPlaying
+            onTrackStateChanged(currentTrack, isPlaying)
+        }
     }
 
     fun refreshTheme() {
@@ -1254,10 +1294,12 @@ class YouTubeMusicPlayerController(
         ensureAudioWebView()
         val watchUrl = "https://m.youtube.com/watch?v=${track.videoId}"
         audioWebView?.loadUrl(watchUrl)
+        onRequestNotificationPermission()
 
         updatePlaybackViews()
         updateExternalMiniPlayer()
         renderActiveTab()
+        emitTrackState(force = true)
     }
 
     private fun playNext() {
@@ -1308,6 +1350,7 @@ class YouTubeMusicPlayerController(
         )
         updatePlaybackViews()
         updateExternalMiniPlayer()
+        emitTrackState(force = true)
     }
 
     private fun seekAudioTo(seconds: Int) {
@@ -1513,12 +1556,27 @@ class YouTubeMusicPlayerController(
         audioWebView?.loadUrl("about:blank")
         miniPlayerContainer.visibility = View.GONE
         if (uiBuilt) updatePlaybackViews()
+        emitTrackState(force = true)
+    }
+
+    /**
+     * Custom WebView subclass that keeps Chromium reporting VISIBLE even when the
+     * Activity pauses or the phone screen turns OFF, preventing YouTube audio suspension.
+     */
+    private inner class BackgroundAudioWebView(ctx: Context) : WebView(ctx) {
+        override fun onWindowVisibilityChanged(visibility: Int) {
+            if (currentTrack != null && isPlaying) {
+                super.onWindowVisibilityChanged(View.VISIBLE)
+            } else {
+                super.onWindowVisibilityChanged(visibility)
+            }
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun ensureAudioWebView() {
         if (audioWebView != null) return
-        val wv = WebView(activity).apply {
+        val wv = BackgroundAudioWebView(activity).apply {
             layoutParams = FrameLayout.LayoutParams(dp(1), dp(1))
             alpha = 0.01f
             visibility = View.VISIBLE
@@ -1588,6 +1646,7 @@ class YouTubeMusicPlayerController(
                 isBuffering = buffering
                 updatePlaybackViews()
                 updateExternalMiniPlayer()
+                emitTrackState()
             }
         }
 
@@ -1635,6 +1694,12 @@ class YouTubeMusicPlayerController(
                 window.__tbMusicBridgeApplied = true;
                 var sentEnded = false;
                 var lastHref = location.href;
+
+                try {
+                    window.addEventListener('pagehide', function(e) { e.stopImmediatePropagation(); }, true);
+                    window.addEventListener('freeze', function(e) { e.stopImmediatePropagation(); }, true);
+                    document.addEventListener('webkitvisibilitychange', function(e) { e.stopImmediatePropagation(); }, true);
+                } catch (e) {}
 
                 function tryStartVideo(v) {
                     if (!v) return;

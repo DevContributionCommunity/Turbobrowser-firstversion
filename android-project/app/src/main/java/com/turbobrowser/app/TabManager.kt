@@ -94,15 +94,24 @@ class TabManager(
             activeIndex = tabs.lastIndex
             applyContainerVisibility()
         }
-        if (hasRealUrl && loadImmediately) {
+        val isBuiltInApp = BrowserStore.isYtMusicUrl(initialUrl)
+        if (hasRealUrl && loadImmediately && !isBuiltInApp) {
             webView.loadUrl(initialUrl)
         }
         return tab
     }
 
+    fun findYtMusicTabIndex(): Int =
+        tabs.indexOfFirst { BrowserStore.isYtMusicUrl(it.url) || BrowserStore.isYtMusicUrl(it.pendingUrl) }
+
     fun ensureLoaded(tab: BrowserTab) {
         val deferred = tab.pendingUrl
         if (deferred.isNotBlank() && deferred != "about:blank") {
+            if (BrowserStore.isYtMusicUrl(deferred)) {
+                tab.pendingUrl = ""
+                tab.isHibernated = false
+                return
+            }
             tab.pendingUrl = ""
             tab.isHibernated = false
             tab.lastUsedAt = System.currentTimeMillis()
@@ -135,6 +144,7 @@ class TabManager(
                 tab.pendingUrl.isBlank() &&
                 tab.url.isNotBlank() &&
                 tab.url != "about:blank" &&
+                !BrowserStore.isYtMusicUrl(tab.url) &&
                 !isLivePriorityTab(tab)
         }
         val currentWarmCount = tabs.count {
@@ -195,10 +205,10 @@ class TabManager(
                 profileLabel = item.profileLabel,
                 initialDesktopMode = item.isDesktopMode,
                 initialTitle = item.title,
-                initialShowingHome = if (hasRealUrl) item.showingHome else true,
+                initialShowingHome = if (hasRealUrl && !BrowserStore.isYtMusicUrl(item.url)) item.showingHome else true,
                 // Load active tab immediately (if not showing Home or if it has a URL),
                 // lazily defer inactive tabs so 20+ saved tabs restore instantly!
-                loadImmediately = isTarget && hasRealUrl,
+                loadImmediately = isTarget && hasRealUrl && !BrowserStore.isYtMusicUrl(item.url),
                 tabId = item.id.ifBlank { UUID.randomUUID().toString() }
             )
         }
@@ -377,7 +387,7 @@ class TabManager(
         handler: Handler,
         onDone: (Bitmap?) -> Unit
     ) {
-        if (tab.url.isBlank() || tab.url == "about:blank") {
+        if (tab.url.isBlank() || tab.url == "about:blank" || BrowserStore.isYtMusicUrl(tab.url)) {
             onDone(null)
             return
         }
@@ -450,7 +460,7 @@ class TabManager(
     }
 
     fun captureSnapshotFor(tab: BrowserTab): Boolean {
-        if (tab.url.isBlank() || tab.url == "about:blank") return false
+        if (tab.url.isBlank() || tab.url == "about:blank" || BrowserStore.isYtMusicUrl(tab.url)) return false
         // CRITICAL: Never draw an INVISIBLE Chromium WebView — it paints solid blank white/grey frames!
         if (tab.webView.visibility != View.VISIBLE) return false
         val w = tab.webView.width
