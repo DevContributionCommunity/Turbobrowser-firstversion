@@ -118,10 +118,16 @@ class MainActivity : AppCompatActivity() {
     private lateinit var recentsPrivateBtn: Button
     private lateinit var recentsNewTabBtn: Button
     private lateinit var recentsDoneBtn: Button
+    private lateinit var btnHomeApps: LinearLayout
     private lateinit var settingsOverlay: FrameLayout
     private lateinit var settingsItemsContainer: LinearLayout
     private lateinit var btnSettingsClose: ImageButton
     private var isSettingsOpen = false
+    private lateinit var appsHubOverlay: FrameLayout
+    private lateinit var appsHubItemsContainer: LinearLayout
+    private lateinit var btnAppsHubClose: ImageButton
+    private var isAppsHubOpen = false
+    private lateinit var ytMusicController: YouTubeMusicPlayerController
     private val uiHandler = Handler(Looper.getMainLooper())
     private val persistTabsRunnable = Runnable {
         if (!::tabManager.isInitialized) return@Runnable
@@ -235,6 +241,13 @@ class MainActivity : AppCompatActivity() {
         recentsPrivateBtn = findViewById(R.id.btnRecentsPrivate)
         recentsNewTabBtn = findViewById(R.id.btnRecentsNewTab)
         recentsDoneBtn = findViewById(R.id.btnRecentsDone)
+        btnHomeApps = findViewById(R.id.btnHomeApps)
+        btnHomeApps.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(999).toFloat()
+            setColor(Color.parseColor("#520E1523"))
+            setStroke(dp(1), Color.parseColor("#3DFFFFFF"))
+        }
         settingsOverlay = findViewById(R.id.settingsOverlay)
         settingsItemsContainer = findViewById(R.id.settingsItemsContainer)
         btnSettingsClose = findViewById(R.id.btnSettingsClose)
@@ -244,6 +257,24 @@ class MainActivity : AppCompatActivity() {
             setStroke(dp(1), Color.parseColor("#33FFFFFF"))
         }
         btnSettingsClose.setOnClickListener { closeSettingsOverlay() }
+        appsHubOverlay = findViewById(R.id.appsHubOverlay)
+        appsHubItemsContainer = findViewById(R.id.appsHubItemsContainer)
+        btnAppsHubClose = findViewById(R.id.btnAppsHubClose)
+        btnAppsHubClose.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#33FFFFFF"))
+            setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+        }
+        btnAppsHubClose.setOnClickListener { closeAppsHubOverlay() }
+        ytMusicController = YouTubeMusicPlayerController(
+            activity = this,
+            store = store,
+            overlayRoot = findViewById(R.id.ytMusicOverlay),
+            audioHost = findViewById(R.id.musicAudioHost),
+            miniPlayerContainer = findViewById(R.id.musicMiniPlayerContainer),
+            hasWallpaperProvider = { hasActiveWallpaper },
+            onVisibilityChanged = { syncUi() }
+        )
         recentsLiveMode = store.recentsLiveMode
         cbRecentsLiveMode.isChecked = recentsLiveMode
 
@@ -301,6 +332,10 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         hideLockOverlay()
                     }
+                } else if (::ytMusicController.isInitialized && ytMusicController.handleBack()) {
+                    // Handled cleanly inside YouTube Music overlay (minimizes while audio keeps playing)
+                } else if (isAppsHubOpen) {
+                    closeAppsHubOverlay()
                 } else if (isSettingsOpen) {
                     closeSettingsOverlay()
                 } else if (isRecentsOpen) {
@@ -1092,6 +1127,9 @@ class MainActivity : AppCompatActivity() {
             tabManager.activeTab?.webView?.resumeTimers()
         } catch (_: Exception) {
         }
+        if (::ytMusicController.isInitialized) {
+            ytMusicController.onHostResume()
+        }
         if (pendingRefreshAppLock) {
             pendingRefreshAppLock = false
             appLockManagerDialog?.takeIf { it.isShowing() }?.refreshPermissions()
@@ -1103,7 +1141,8 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
         persistOpenTabs(flush = true)
         val hasActivePage = !tabManager.activeTab?.url.isNullOrBlank() && tabManager.activeTab?.url != "about:blank"
-        if (store.backgroundPlayEnabled && hasActivePage && !isFinishing) {
+        val hasMusicPlaying = ::ytMusicController.isInitialized && ytMusicController.isPlaying
+        if (store.backgroundPlayEnabled && (hasActivePage || hasMusicPlaying) && !isFinishing) {
             startBackgroundServiceIfAllowed()
         }
     }
@@ -1111,6 +1150,9 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         persistOpenTabs(flush = true)
         uiHandler.removeCallbacksAndMessages(null)
+        if (::ytMusicController.isInitialized) {
+            ytMusicController.onHostDestroy()
+        }
         stopBackgroundService()
         super.onDestroy()
     }
@@ -1430,6 +1472,7 @@ class MainActivity : AppCompatActivity() {
 
         btnPageMenu.setOnClickListener { showPageMenu() }
         btnHomeEdit.setOnClickListener { toggleHomeEditMode() }
+        btnHomeApps.setOnClickListener { openAppsHubOverlay() }
         findViewById<ImageButton>(R.id.btnHomeSettings).setOnClickListener { showSettingsHubDialog() }
 
         urlInput.setOnEditorActionListener { _, actionId, event ->
@@ -1521,6 +1564,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun navigateSite(site: QuickSite) {
+        if (BrowserStore.isYtMusicUrl(site.url)) {
+            if (::ytMusicController.isInitialized) {
+                ytMusicController.openOverlay()
+            }
+            return
+        }
         val rawTarget = resolveInputToUrl(site.url)
         val group = store.getAccountGroups().find { it.id == site.groupId }
         val resolvedProfileId = group?.profileId ?: site.profileId
@@ -1603,7 +1652,8 @@ class MainActivity : AppCompatActivity() {
         val hasRealUrl = !active?.url.isNullOrBlank() && active?.url != "about:blank"
         val showWeb = active != null && !active.showingHome && hasRealUrl
 
-        val overlayCovering = isRecentsOpen || isSettingsOpen
+        val musicOpen = ::ytMusicController.isInitialized && ytMusicController.isOpen
+        val overlayCovering = isRecentsOpen || isSettingsOpen || isAppsHubOpen || musicOpen
         homeScreen.visibility = if (showWeb || overlayCovering) View.GONE else View.VISIBLE
         bottomDockOuter.visibility = if (overlayCovering) View.GONE else View.VISIBLE
         webViewContainer.visibility = if (showWeb && !overlayCovering) View.VISIBLE else if (showWeb) View.INVISIBLE else View.GONE
@@ -1612,6 +1662,13 @@ class MainActivity : AppCompatActivity() {
         appWallpaperScrim.visibility = if (showWallpaper) View.VISIBLE else View.GONE
         btnReload.visibility = if (showWeb && !overlayCovering) View.VISIBLE else View.GONE
         btnPageMenu.visibility = if (showWeb && !overlayCovering) View.VISIBLE else View.GONE
+        if (::ytMusicController.isInitialized) {
+            if (overlayCovering) {
+                findViewById<FrameLayout>(R.id.musicMiniPlayerContainer).visibility = View.GONE
+            } else {
+                ytMusicController.updateExternalMiniPlayer()
+            }
+        }
         if (showWeb) btnPageMenu.bringToFront()
 
         val displayHost = if (showWeb) {
@@ -1917,19 +1974,36 @@ class MainActivity : AppCompatActivity() {
                 iconFrame.addView(letterFallback)
                 iconFrame.addView(faviconView)
 
-                FaviconLoader.loadInto(site.url, faviconView) {
+                if (BrowserStore.isYtMusicUrl(site.url)) {
                     iconFrame.background = GradientDrawable().apply {
                         shape = GradientDrawable.RECTANGLE
                         cornerRadius = dp(15).toFloat()
-                        setColor(Color.WHITE)
+                        setColor(Color.parseColor("#FF0033"))
                         if (homeEditMode) {
                             setStroke(dp(2), accentColor, dp(4).toFloat(), dp(3).toFloat())
                         } else {
-                            setStroke(dp(1), withAlpha(groupColor, 120))
+                            setStroke(dp(1), withAlpha(groupColor, 140))
                         }
                     }
                     letterFallback.visibility = View.GONE
+                    faviconView.setPadding(dp(5), dp(5), dp(5), dp(5))
+                    faviconView.setImageResource(R.drawable.ic_youtube_music)
                     faviconView.visibility = View.VISIBLE
+                } else {
+                    FaviconLoader.loadInto(site.url, faviconView) {
+                        iconFrame.background = GradientDrawable().apply {
+                            shape = GradientDrawable.RECTANGLE
+                            cornerRadius = dp(15).toFloat()
+                            setColor(Color.WHITE)
+                            if (homeEditMode) {
+                                setStroke(dp(2), accentColor, dp(4).toFloat(), dp(3).toFloat())
+                            } else {
+                                setStroke(dp(1), withAlpha(groupColor, 120))
+                            }
+                        }
+                        letterFallback.visibility = View.GONE
+                        faviconView.visibility = View.VISIBLE
+                    }
                 }
 
                 val label = TextView(this).apply {
@@ -2823,6 +2897,238 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
+    private fun openAppsHubOverlay() {
+        isAppsHubOpen = true
+        renderAppsHubItems()
+        homeScreen.visibility = View.GONE
+        bottomDockOuter.visibility = View.GONE
+        btnPageMenu.visibility = View.GONE
+        pageProgress.visibility = View.GONE
+        webViewContainer.visibility = View.INVISIBLE
+        if (hasActiveWallpaper) {
+            appWallpaperBg.visibility = View.VISIBLE
+            appWallpaperScrim.visibility = View.VISIBLE
+            appsHubOverlay.setBackgroundColor(Color.parseColor("#38050912"))
+        } else {
+            appsHubOverlay.setBackgroundColor(Color.parseColor("#F5070A10"))
+        }
+        appsHubOverlay.alpha = 0f
+        appsHubOverlay.visibility = View.VISIBLE
+        appsHubOverlay.bringToFront()
+        appsHubOverlay.animate().alpha(1f).setDuration(160).start()
+        syncUi()
+    }
+
+    private fun closeAppsHubOverlay() {
+        if (!isAppsHubOpen) return
+        appsHubOverlay.animate().alpha(0f).setDuration(130).withEndAction {
+            appsHubOverlay.visibility = View.GONE
+            isAppsHubOpen = false
+            syncUi()
+        }.start()
+    }
+
+    private fun renderAppsHubItems() {
+        if (!::appsHubItemsContainer.isInitialized) return
+        appsHubItemsContainer.removeAllViews()
+
+        val allSites = store.getQuickSites()
+        val allGroups = store.getAccountGroups()
+
+        TurboAppCatalog.allApps.forEach { app ->
+            val accent = parseGroupColor(app.accentHex)
+            val addedGroups = allSites
+                .filter { it.url.equals(app.appUri, ignoreCase = true) }
+                .mapNotNull { s -> allGroups.find { it.id == s.groupId }?.name }
+                .distinct()
+
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(15), dp(16), dp(15))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(20).toFloat()
+                    setColor(if (hasActiveWallpaper) Color.parseColor("#6E0E1523") else Color.parseColor("#E6111827"))
+                    setStroke(dp(1), if (hasActiveWallpaper) Color.parseColor("#3DFFFFFF") else Color.parseColor("#2A3A52"))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(12) }
+            }
+
+            val topRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+
+            val iconBox = ImageView(this).apply {
+                setImageResource(app.iconRes)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginEnd = dp(14) }
+            }
+
+            val infoCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+
+            val titleRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            titleRow.addView(TextView(this).apply {
+                text = app.name
+                textSize = 16.5f
+                setTextColor(Color.WHITE)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            })
+            titleRow.addView(TextView(this).apply {
+                text = app.badgeText
+                textSize = 9.5f
+                setTextColor(Color.WHITE)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(dp(7), dp(2), dp(7), dp(2))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(999).toFloat()
+                    setColor(withAlpha(accent, 190))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginStart = dp(8) }
+            })
+
+            infoCol.addView(titleRow)
+            infoCol.addView(TextView(this).apply {
+                text = app.subtitle
+                textSize = 12f
+                setTextColor(Color.parseColor("#CBD5E1"))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(3) }
+            })
+            if (addedGroups.isNotEmpty()) {
+                infoCol.addView(TextView(this).apply {
+                    text = "Added in: ${addedGroups.joinToString(", ")}"
+                    textSize = 11f
+                    setTextColor(Color.parseColor("#34D399"))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(4) }
+                })
+            }
+
+            topRow.addView(iconBox)
+            topRow.addView(infoCol)
+            card.addView(topRow)
+
+            // Action Buttons Row: + Add to Account | Open
+            val btnRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(14) }
+            }
+
+            val addToAcctBtn = TextView(this).apply {
+                text = "+ Add to Account"
+                textSize = 13f
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.parseColor("#38FFFFFF"))
+                    setStroke(dp(1), Color.parseColor("#4DFFFFFF"))
+                }
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(8)
+                }
+                setOnClickListener { showAddBuiltInAppToAccountDialog(app) }
+            }
+
+            val openBtn = TextView(this).apply {
+                text = "Open App"
+                textSize = 13f
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(12).toFloat()
+                    setColor(accent)
+                }
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    closeAppsHubOverlay()
+                    if (BrowserStore.isYtMusicUrl(app.appUri)) {
+                        ytMusicController.openOverlay()
+                    }
+                }
+            }
+
+            btnRow.addView(addToAcctBtn)
+            btnRow.addView(openBtn)
+            card.addView(btnRow)
+            appsHubItemsContainer.addView(card)
+        }
+
+        // Extensibility hint for future built-in apps
+        appsHubItemsContainer.addView(TextView(this).apply {
+            text = "More built-in ad-free apps coming soon"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, dp(14), 0, dp(8))
+        })
+    }
+
+    private fun showAddBuiltInAppToAccountDialog(app: TurboBuiltInApp) {
+        val groups = store.getAccountGroups()
+        if (groups.isEmpty()) {
+            Toast.makeText(this, "Create an Account row first from Settings", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val names = groups.map { it.name }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Add ${app.name} to Account")
+            .setItems(names) { _, which ->
+                val targetGroup = groups[which]
+                val sites = store.getQuickSites()
+                val alreadyExists = sites.any {
+                    it.groupId == targetGroup.id && it.url.equals(app.appUri, ignoreCase = true)
+                }
+                if (alreadyExists) {
+                    Toast.makeText(this, "${app.shortName} is already in ${targetGroup.name}", Toast.LENGTH_SHORT).show()
+                    return@setItems
+                }
+                sites.add(
+                    QuickSite(
+                        id = "site-app-${app.id}-${targetGroup.id}-${System.currentTimeMillis()}",
+                        name = app.shortName,
+                        url = app.appUri,
+                        profileId = targetGroup.profileId,
+                        profileLabel = if (targetGroup.isOther) "" else targetGroup.name,
+                        groupId = targetGroup.id
+                    )
+                )
+                store.saveQuickSites(sites)
+                renderQuickSites()
+                renderAppsHubItems()
+                Toast.makeText(this, "${app.shortName} added to ${targetGroup.name}", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun renderSettingsOverlayItems() {
         if (!::settingsItemsContainer.isInitialized) return
         settingsItemsContainer.removeAllViews()
@@ -3058,8 +3364,19 @@ class MainActivity : AppCompatActivity() {
                 if (loaded) Color.parseColor("#38050912") else Color.parseColor("#F5070A10")
             )
         }
+        if (::appsHubOverlay.isInitialized) {
+            appsHubOverlay.setBackgroundColor(
+                if (loaded) Color.parseColor("#38050912") else Color.parseColor("#F5070A10")
+            )
+        }
+        if (::ytMusicController.isInitialized) {
+            ytMusicController.refreshTheme()
+        }
         if (isSettingsOpen) {
             renderSettingsOverlayItems()
+        }
+        if (isAppsHubOpen) {
+            renderAppsHubItems()
         }
     }
 

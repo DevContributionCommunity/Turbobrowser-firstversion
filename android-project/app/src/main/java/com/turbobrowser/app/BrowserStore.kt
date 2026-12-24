@@ -40,6 +40,14 @@ data class SavedTabState(
     val showingHome: Boolean
 )
 
+data class MusicTrack(
+    val videoId: String,
+    val title: String,
+    val artist: String,
+    val duration: String,
+    val thumbnailUrl: String
+)
+
 class BrowserStore(context: Context) {
     private val prefs = context.getSharedPreferences("turbobrowser_store", Context.MODE_PRIVATE)
 
@@ -139,6 +147,13 @@ class BrowserStore(context: Context) {
         const val WALLPAPER_COSMIC = "preset_cosmic_nebula"
         const val WALLPAPER_NEON = "preset_neon_rain"
         const val WALLPAPER_CUSTOM = "custom"
+
+        const val APP_URI_YT_MUSIC = "turboapp://youtube-music"
+
+        fun isYtMusicUrl(url: String?): Boolean {
+            if (url.isNullOrBlank()) return false
+            return url.trim().equals(APP_URI_YT_MUSIC, ignoreCase = true)
+        }
     }
 
     fun getLockedPackages(): MutableSet<String> {
@@ -463,6 +478,78 @@ class BrowserStore(context: Context) {
                     .put("title", entry.title)
                     .put("url", entry.url)
                     .put("timestamp", entry.timestamp)
+            )
+        }
+        prefs.edit().putString(key, arr.toString()).apply()
+    }
+
+    fun getLikedTracks(): MutableList<MusicTrack> = readTracks("yt_music_liked")
+
+    fun getLikedTrackCount(): Int = getLikedTracks().size
+
+    fun isTrackLiked(videoId: String): Boolean =
+        videoId.isNotBlank() && getLikedTracks().any { it.videoId == videoId }
+
+    fun toggleLikedTrack(track: MusicTrack): Boolean {
+        val list = getLikedTracks()
+        val idx = list.indexOfFirst { it.videoId == track.videoId }
+        val nowLiked = if (idx >= 0) {
+            list.removeAt(idx)
+            false
+        } else {
+            list.add(0, track)
+            true
+        }
+        writeTracks("yt_music_liked", list)
+        return nowLiked
+    }
+
+    fun getRecentMusicTracks(): MutableList<MusicTrack> = readTracks("yt_music_recent")
+
+    fun recordRecentMusicTrack(track: MusicTrack) {
+        if (track.videoId.isBlank()) return
+        val list = getRecentMusicTracks()
+        list.removeAll { it.videoId == track.videoId }
+        list.add(0, track)
+        val trimmed = if (list.size > 30) list.subList(0, 30) else list
+        writeTracks("yt_music_recent", trimmed)
+    }
+
+    private fun readTracks(key: String): MutableList<MusicTrack> {
+        val raw = prefs.getString(key, null) ?: return mutableListOf()
+        val out = mutableListOf<MusicTrack>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val vid = obj.optString("videoId", "")
+                if (vid.isNotBlank()) {
+                    out.add(
+                        MusicTrack(
+                            videoId = vid,
+                            title = obj.optString("title", "Unknown Song"),
+                            artist = obj.optString("artist", "YouTube Music"),
+                            duration = obj.optString("duration", ""),
+                            thumbnailUrl = obj.optString("thumbnailUrl", "")
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
+    private fun writeTracks(key: String, tracks: List<MusicTrack>) {
+        val arr = JSONArray()
+        for (t in tracks) {
+            arr.put(
+                JSONObject()
+                    .put("videoId", t.videoId)
+                    .put("title", t.title)
+                    .put("artist", t.artist)
+                    .put("duration", t.duration)
+                    .put("thumbnailUrl", t.thumbnailUrl)
             )
         }
         prefs.edit().putString(key, arr.toString()).apply()
