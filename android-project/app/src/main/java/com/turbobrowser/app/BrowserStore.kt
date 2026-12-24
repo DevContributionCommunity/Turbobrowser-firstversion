@@ -118,12 +118,27 @@ class BrowserStore(context: Context) {
         get() = prefs.getString("ext_app_lock_relock_mode", RELOCK_SMART_30S) ?: RELOCK_SMART_30S
         set(value) = prefs.edit().putString("ext_app_lock_relock_mode", value).apply()
 
+    var wallpaperId: String
+        get() = prefs.getString("wallpaper_id", WALLPAPER_NONE) ?: WALLPAPER_NONE
+        set(value) = prefs.edit().putString("wallpaper_id", value).apply()
+
+    var customWallpaperPath: String
+        get() = prefs.getString("custom_wallpaper_path", "") ?: ""
+        set(value) = prefs.edit().putString("custom_wallpaper_path", value).apply()
+
     companion object {
         const val RELOCK_SMART_2S = "smart_2s"
         const val RELOCK_SMART_30S = "smart_30s"
         const val RELOCK_SMART_2M = "smart_2m"
         const val RELOCK_EVERY_SWITCH = "every_switch"
         const val RELOCK_EXIT_ONLY = "exit_only"
+
+        const val WALLPAPER_NONE = "none"
+        const val WALLPAPER_SUNSET = "preset_sunset_lake"
+        const val WALLPAPER_AURORA = "preset_aurora_peaks"
+        const val WALLPAPER_COSMIC = "preset_cosmic_nebula"
+        const val WALLPAPER_NEON = "preset_neon_rain"
+        const val WALLPAPER_CUSTOM = "custom"
     }
 
     fun getLockedPackages(): MutableSet<String> {

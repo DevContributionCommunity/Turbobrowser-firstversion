@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' https: data:; img-src 'self' https: http: data:; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TurboBrowser</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Fixed 52px Top Navigation / Omnibox Bar -->
+  <header class="topbar" id="topbar">
+    <div class="nav-group">
+      <button class="icon-btn" id="btnBack" title="Back (Alt+Left)" aria-label="Back">
+        <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <button class="icon-btn" id="btnForward" title="Forward (Alt+Right)" aria-label="Forward">
+        <svg viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
+      </button>
+      <button class="icon-btn" id="btnReload" title="Reload (Ctrl+R)" aria-label="Reload">
+        <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+      </button>
+      <button class="icon-btn" id="btnHome" title="Toggle Home Screen" aria-label="Home">
+        <svg viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>
+      </button>
+    </div>
+
+    <div class="omnibox" id="omnibox">
+      <span class="profile-pill hidden" id="activeProfilePill"></span>
+      <input type="text" id="urlInput" placeholder="Search or type website URL..." spellcheck="false" autocomplete="off" />
+      <button class="omni-btn" id="btnBookmark" title="Bookmark this page" aria-label="Bookmark">
+        <svg viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87L18.18 22 12 18.56 5.82 22 7 14.14l-5-4.87 6.91-1.01L12 2z"/></svg>
+      </button>
+      <button class="omni-btn" id="btnDesktopToggle" title="Toggle Desktop / Mobile View" aria-label="Desktop mode">
+        <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+      </button>
+    </div>
+
+    <div class="nav-group">
+      <button class="tabs-btn" id="btnTabs" title="Open Tabs & Live Preview (Ctrl+Shift+T)">
+        <span id="tabCountBadge">1</span>
+      </button>
+      <button class="icon-btn" id="btnNewTab" title="New Tab (Ctrl+T)" aria-label="New Tab">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button class="icon-btn" id="btnSettings" title="Settings" aria-label="Settings">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+    </div>
+    <div class="progress-line" id="progressLine"></div>
+  </header>
+
+  <!-- Main Home Screen (Shown whenever active tab is on Home) -->
+  <main class="home-screen" id="homeScreen">
+    <div class="home-corner-actions">
+      <button class="corner-btn" id="btnHomeEdit" title="Toggle Edit Mode (tap apps to edit or remove)">
+        <svg viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+      </button>
+      <span class="edit-mode-banner hidden" id="editModeBanner">Edit Mode ON — click any app to edit or remove</span>
+    </div>
+
+    <div class="home-inner">
+      <div class="brand-hero">
+        <img src="../../assets/icon.png" alt="TurboBrowser" class="hero-logo" />
+        <h1>TurboBrowser</h1>
+        <p>Fast · Private · Ad-Free · Multi-Account Desktop</p>
+      </div>
+
+      <section id="groupsContainer" class="groups-container"></section>
+
+      <section id="recentSection" class="recent-section hidden">
+        <h2 id="recentSectionTitle">Bookmarks</h2>
+        <div id="recentList" class="recent-list"></div>
+      </section>
+
+      <p class="home-tip">Hold &amp; drag any app left/right to reorder · Click pencil (top-left) to edit apps · Tabs persist after closing</p>
+    </div>
+  </main>
+
+  <!-- Recents / Open Tabs Carousel Overlay -->
+  <div class="overlay hidden" id="recentsOverlay">
+    <div class="recents-stage">
+      <div class="recents-carousel" id="recentsCarousel"></div>
+      <div class="mini-strip-wrap">
+        <div class="mini-center-indicator"></div>
+        <div class="mini-strip" id="recentsMiniStrip"></div>
+      </div>
+      <div class="recents-toolbar">
+        <label class="live-check">
+          <input type="checkbox" id="cbLiveMode" />
+          <span>Live</span>
+        </label>
+        <button class="pill-btn private" id="btnRecentsPrivate">Private</button>
+        <button class="round-close-btn" id="btnRecentsCloseAll" title="Close All Tabs">✕</button>
+        <button class="pill-btn accent" id="btnRecentsNew">+ New</button>
+        <button class="pill-btn subtle" id="btnRecentsDone">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Generic Modal Backdrop (Settings, Edit App, Manage Spaces, Bookmarks/History) -->
+  <div class="modal-backdrop hidden" id="modalBackdrop">
+    <div class="modal-card" id="modalCard">
+      <div class="modal-head">
+        <h3 id="modalTitle">Title</h3>
+        <button class="icon-btn" id="modalCloseBtn" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+    </div>
+  </div>
+
+  <!-- App Lock PIN Overlay -->
+  <div class="lock-overlay hidden" id="lockOverlay">
+    <div class="lock-card">
+      <img src="../../assets/icon.png" alt="TurboBrowser" class="lock-logo" />
+      <h2>TurboBrowser Locked</h2>
+      <p id="lockMessage">Enter your PIN to continue</p>
+      <input type="password" id="lockPinInput" inputmode="numeric" maxlength="8" placeholder="••••" />
+      <button class="primary-btn full" id="btnUnlock">Unlock</button>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast hidden" id="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

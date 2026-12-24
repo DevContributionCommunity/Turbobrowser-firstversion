@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -49,6 +50,7 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -61,6 +63,8 @@ import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.net.URLEncoder
 import java.util.UUID
 import kotlin.math.abs
@@ -77,6 +81,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnHomeEdit: ImageButton
     private var homeEditMode = false
     private val groupScrollPositions = mutableMapOf<String, Int>()
+    private lateinit var appWallpaperBg: ImageView
+    private lateinit var appWallpaperScrim: View
+    private var hasActiveWallpaper = false
+    private val wallpaperPickerLauncher =
+        registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            if (uri != null) {
+                saveAndApplyCustomWallpaper(uri)
+            }
+        }
     private lateinit var pageProgress: ProgressBar
     private lateinit var webViewContainer: FrameLayout
     private lateinit var homeScreen: View
@@ -191,6 +204,8 @@ class MainActivity : AppCompatActivity() {
         btnReload = findViewById(R.id.btnReload)
         btnPageMenu = findViewById(R.id.btnPageMenu)
         btnHomeEdit = findViewById(R.id.btnHomeEdit)
+        appWallpaperBg = findViewById(R.id.appWallpaperBg)
+        appWallpaperScrim = findViewById(R.id.appWallpaperScrim)
         pageProgress = findViewById(R.id.pageProgress)
         webViewContainer = findViewById(R.id.webViewContainer)
         homeScreen = findViewById(R.id.homeScreen)
@@ -250,6 +265,7 @@ class MainActivity : AppCompatActivity() {
         setupRecentsCarousel()
         setupControls()
         updateHomeEditButtonUi()
+        applyWallpaperUi()
         renderQuickSites()
         syncUi()
 
@@ -817,6 +833,15 @@ class MainActivity : AppCompatActivity() {
             recentsOverlay.visibility = View.VISIBLE
             recentsOverlay.animate().alpha(1f).setDuration(170).start()
             isRecentsOpen = true
+            if (hasActiveWallpaper) {
+                // Keep live WebViews attached & INVISIBLE (never GONE) so wallpaper shines seamlessly behind Recents
+                webViewContainer.visibility = View.INVISIBLE
+                appWallpaperBg.visibility = View.VISIBLE
+                appWallpaperScrim.visibility = View.VISIBLE
+                recentsOverlay.setBackgroundColor(Color.parseColor("#4D050912"))
+            } else {
+                recentsOverlay.setBackgroundColor(Color.parseColor("#F5070A10"))
+            }
 
             recentsRecyclerView.scrollToPosition(target)
             centerMiniPosition(target, smooth = false)
@@ -1534,7 +1559,10 @@ class MainActivity : AppCompatActivity() {
         val showWeb = active != null && !active.showingHome && hasRealUrl
 
         homeScreen.visibility = if (showWeb) View.GONE else View.VISIBLE
-        webViewContainer.visibility = if (showWeb) View.VISIBLE else View.GONE
+        webViewContainer.visibility = if (showWeb && !isRecentsOpen) View.VISIBLE else if (showWeb) View.INVISIBLE else View.GONE
+        val showWallpaper = hasActiveWallpaper && (!showWeb || isRecentsOpen)
+        appWallpaperBg.visibility = if (showWallpaper) View.VISIBLE else View.GONE
+        appWallpaperScrim.visibility = if (showWallpaper) View.VISIBLE else View.GONE
         btnReload.visibility = if (showWeb) View.VISIBLE else View.GONE
         btnPageMenu.visibility = if (showWeb) View.VISIBLE else View.GONE
         if (showWeb) btnPageMenu.bringToFront()
@@ -1549,10 +1577,30 @@ class MainActivity : AppCompatActivity() {
         }
         btnTabs.text = tabManager.tabs.size.toString()
 
+        if (showWallpaper) {
+            bottomDockOuter.setBackgroundColor(Color.parseColor("#2E070B14"))
+        } else {
+            bottomDockOuter.setBackgroundColor(ContextCompat.getColor(this, R.color.tb_background))
+        }
+
         val dockBg = bottomBar.background as? GradientDrawable
         dockBg?.setColor(
-            if (active?.isIncognito == true) Color.parseColor("#2E1065")
-            else ContextCompat.getColor(this, R.color.tb_surface)
+            when {
+                active?.isIncognito == true && showWallpaper -> Color.parseColor("#992E1065")
+                active?.isIncognito == true -> Color.parseColor("#2E1065")
+                showWallpaper -> Color.parseColor("#7A0E1523")
+                else -> ContextCompat.getColor(this, R.color.tb_surface)
+            }
+        )
+        dockBg?.setStroke(
+            dp(1),
+            if (showWallpaper) Color.parseColor("#44FFFFFF")
+            else ContextCompat.getColor(this, R.color.tb_border)
+        )
+        val inputBg = urlInputContainer.background as? GradientDrawable
+        inputBg?.setColor(
+            if (showWallpaper) Color.parseColor("#501E293B")
+            else ContextCompat.getColor(this, R.color.tb_surface_elevated)
         )
         if (!showWeb) {
             renderRecentEntries()
@@ -1682,7 +1730,7 @@ class MainActivity : AppCompatActivity() {
                         0f, 0f,
                         0f, 0f
                     )
-                    setColor(Color.parseColor("#0E1523"))
+                    setColor(if (hasActiveWallpaper) Color.parseColor("#660E1523") else Color.parseColor("#0E1523"))
                     setStroke(dp(1), withAlpha(groupColor, 215))
                 }
                 layoutParams = LinearLayout.LayoutParams(
@@ -1723,7 +1771,7 @@ class MainActivity : AppCompatActivity() {
                         dp(18).toFloat(), dp(18).toFloat(),
                         dp(18).toFloat(), dp(18).toFloat()
                     )
-                    setColor(Color.parseColor("#F00E1523"))
+                    setColor(if (hasActiveWallpaper) Color.parseColor("#580E1523") else Color.parseColor("#F00E1523"))
                     setStroke(dp(1), withAlpha(groupColor, 205))
                 }
                 elevation = dp(3).toFloat()
@@ -2182,8 +2230,8 @@ class MainActivity : AppCompatActivity() {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = dp(16).toFloat()
-                    setColor(surfaceColor)
-                    setStroke(dp(1), borderColor)
+                    setColor(if (hasActiveWallpaper) Color.parseColor("#580F172A") else surfaceColor)
+                    setStroke(dp(1), if (hasActiveWallpaper) Color.parseColor("#38FFFFFF") else borderColor)
                 }
                 setPadding(dp(12), dp(10), dp(14), dp(10))
                 layoutParams = LinearLayout.LayoutParams(
@@ -2704,8 +2752,11 @@ class MainActivity : AppCompatActivity() {
             "OFF"
         }
 
+        val wpStatus = currentWallpaperLabel()
+
         val options = arrayOf(
             "Manage Spaces & Apps",
+            "Background Wallpaper: $wpStatus",
             "New Tab",
             "New Separate Account Tab",
             "New Private Tab",
@@ -2724,12 +2775,13 @@ class MainActivity : AppCompatActivity() {
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> showManageHomeDialog()
-                    1 -> {
+                    1 -> showWallpaperPickerDialog()
+                    2 -> {
                         tabManager.createTab(initialUrl = "", isIncognito = false, switchToTab = true, initialDesktopMode = store.desktopMode)
                         persistOpenTabs()
                         syncUi()
                     }
-                    2 -> {
+                    3 -> {
                         val acctNum = store.nextAccountNumber()
                         val label = "A$acctNum"
                         val profileId = "acct_${System.currentTimeMillis()}"
@@ -2749,26 +2801,26 @@ class MainActivity : AppCompatActivity() {
                             Toast.makeText(this, "Update Android System WebView to enable separate logins", Toast.LENGTH_LONG).show()
                         }
                     }
-                    3 -> {
+                    4 -> {
                         tabManager.createTab(isIncognito = true, switchToTab = true, initialDesktopMode = store.desktopMode)
                         syncUi()
                     }
-                    4 -> showEntriesDialog("Bookmarks", store.getBookmarks(), isHistory = false)
-                    5 -> showEntriesDialog("History", store.getHistory(), isHistory = true)
-                    6 -> {
+                    5 -> showEntriesDialog("Bookmarks", store.getBookmarks(), isHistory = false)
+                    6 -> showEntriesDialog("History", store.getHistory(), isHistory = true)
+                    7 -> {
                         store.adBlockEnabled = !store.adBlockEnabled
                         Toast.makeText(this, "Ad Shield ${if (store.adBlockEnabled) "ON" else "OFF"} — reload page to apply", Toast.LENGTH_SHORT).show()
                     }
-                    7 -> {
+                    8 -> {
                         store.popupBlockEnabled = !store.popupBlockEnabled
                         Toast.makeText(this, "Pop-up Blocker ${if (store.popupBlockEnabled) "ON" else "OFF"}", Toast.LENGTH_SHORT).show()
                     }
-                    8 -> {
+                    9 -> {
                         store.backgroundPlayEnabled = !store.backgroundPlayEnabled
                         if (store.backgroundPlayEnabled) requestNotificationPermissionIfNeeded() else stopBackgroundService()
                         Toast.makeText(this, "Background Play ${if (store.backgroundPlayEnabled) "ON" else "OFF"}", Toast.LENGTH_SHORT).show()
                     }
-                    9 -> {
+                    10 -> {
                         store.desktopMode = !store.desktopMode
                         Toast.makeText(
                             this,
@@ -2776,13 +2828,230 @@ class MainActivity : AppCompatActivity() {
                             Toast.LENGTH_SHORT
                         ).show()
                     }
-                    10 -> handleAppLockMenuAction()
-                    11 -> openExternalAppLockManager()
-                    12 -> showAddSiteDialog()
+                    11 -> handleAppLockMenuAction()
+                    12 -> openExternalAppLockManager()
+                    13 -> showAddSiteDialog()
                 }
             }
             .setNegativeButton("Close", null)
             .show()
+    }
+
+    private fun currentWallpaperLabel(): String = when (store.wallpaperId) {
+        BrowserStore.WALLPAPER_SUNSET -> "Sunset Lake"
+        BrowserStore.WALLPAPER_AURORA -> "Aurora Peaks"
+        BrowserStore.WALLPAPER_COSMIC -> "Cosmic Nebula"
+        BrowserStore.WALLPAPER_NEON -> "Neon Rain"
+        BrowserStore.WALLPAPER_CUSTOM -> if (store.customWallpaperPath.isNotBlank() && File(store.customWallpaperPath).exists()) "Custom Photo" else "Default Dark"
+        else -> "Default Dark"
+    }
+
+    private fun applyWallpaperUi() {
+        val wpId = store.wallpaperId
+        var loaded = false
+        when (wpId) {
+            BrowserStore.WALLPAPER_SUNSET -> {
+                appWallpaperBg.setImageResource(R.drawable.wp_sunset_lake)
+                loaded = true
+            }
+            BrowserStore.WALLPAPER_AURORA -> {
+                appWallpaperBg.setImageResource(R.drawable.wp_aurora_peaks)
+                loaded = true
+            }
+            BrowserStore.WALLPAPER_COSMIC -> {
+                appWallpaperBg.setImageResource(R.drawable.wp_cosmic_nebula)
+                loaded = true
+            }
+            BrowserStore.WALLPAPER_NEON -> {
+                appWallpaperBg.setImageResource(R.drawable.wp_neon_rain)
+                loaded = true
+            }
+            BrowserStore.WALLPAPER_CUSTOM -> {
+                val path = store.customWallpaperPath
+                val file = if (path.isNotBlank()) File(path) else null
+                if (file != null && file.exists()) {
+                    try {
+                        val bmp = BitmapFactory.decodeFile(file.absolutePath)
+                        if (bmp != null) {
+                            appWallpaperBg.setImageBitmap(bmp)
+                            loaded = true
+                        }
+                    } catch (_: Exception) {
+                        loaded = false
+                    }
+                }
+            }
+        }
+        hasActiveWallpaper = loaded
+        if (!loaded) {
+            appWallpaperBg.setImageDrawable(null)
+            appWallpaperBg.visibility = View.GONE
+            appWallpaperScrim.visibility = View.GONE
+        }
+        recentsDoneBtn.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(24).toFloat()
+            setColor(if (loaded) Color.parseColor("#701E293B") else Color.parseColor("#1E293B"))
+            setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+        }
+    }
+
+    private fun saveAndApplyCustomWallpaper(uri: Uri) {
+        try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                Toast.makeText(this, "Could not read selected photo", Toast.LENGTH_SHORT).show()
+                return
+            }
+            var sampleSize = 1
+            val maxDim = 1440
+            while ((bounds.outWidth / sampleSize) > maxDim || (bounds.outHeight / sampleSize) > maxDim) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
+            if (decoded == null) {
+                Toast.makeText(this, "Could not load selected photo", Toast.LENGTH_SHORT).show()
+                return
+            }
+            val outFile = File(filesDir, "custom_wallpaper.jpg")
+            FileOutputStream(outFile).use { fos ->
+                decoded.compress(Bitmap.CompressFormat.JPEG, 88, fos)
+            }
+            decoded.recycle()
+            store.customWallpaperPath = outFile.absolutePath
+            store.wallpaperId = BrowserStore.WALLPAPER_CUSTOM
+            applyWallpaperUi()
+            renderQuickSites()
+            syncUi()
+            Toast.makeText(this, "Custom wallpaper applied", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(this, "Failed to set wallpaper", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showWallpaperPickerDialog() {
+        val current = store.wallpaperId
+        val accentColor = ContextCompat.getColor(this, R.color.tb_accent)
+        val presets = listOf(
+            Triple(BrowserStore.WALLPAPER_SUNSET, "Sunset Lake", R.drawable.wp_sunset_lake),
+            Triple(BrowserStore.WALLPAPER_AURORA, "Aurora Peaks", R.drawable.wp_aurora_peaks),
+            Triple(BrowserStore.WALLPAPER_COSMIC, "Cosmic Nebula", R.drawable.wp_cosmic_nebula),
+            Triple(BrowserStore.WALLPAPER_NEON, "Neon Rain", R.drawable.wp_neon_rain)
+        )
+
+        var dialogRef: AlertDialog? = null
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(14), dp(18), dp(8))
+        }
+
+        val hint = TextView(this).apply {
+            text = "Pick a built-in wallpaper or upload your own photo from Gallery"
+            textSize = 12f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, 0, 0, dp(12))
+        }
+        root.addView(hint)
+
+        // 2x2 Thumbnail Grid for built-in wallpapers
+        for (rowStart in presets.indices step 2) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(10) }
+            }
+            for (i in rowStart until (rowStart + 2).coerceAtMost(presets.size)) {
+                val (id, label, resId) = presets[i]
+                val isSelected = current == id
+                val card = FrameLayout(this).apply {
+                    clipToOutline = true
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(14).toFloat()
+                        setColor(Color.parseColor("#0F172A"))
+                        setStroke(dp(if (isSelected) 2 else 1), if (isSelected) accentColor else Color.parseColor("#33FFFFFF"))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(0, dp(148), 1f).apply {
+                        if (i == rowStart) marginEnd = dp(6) else marginStart = dp(6)
+                    }
+                    setOnClickListener {
+                        store.wallpaperId = id
+                        applyWallpaperUi()
+                        renderQuickSites()
+                        syncUi()
+                        dialogRef?.dismiss()
+                        Toast.makeText(this@MainActivity, "$label wallpaper applied", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                val thumb = ImageView(this).apply {
+                    setImageResource(resId)
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                }
+                val caption = TextView(this).apply {
+                    text = if (isSelected) "✓ $label" else label
+                    textSize = 11.5f
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.WHITE)
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setBackgroundColor(Color.parseColor("#8C070B14"))
+                    setPadding(dp(6), dp(5), dp(6), dp(5))
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { gravity = Gravity.BOTTOM }
+                }
+                card.addView(thumb)
+                card.addView(caption)
+                row.addView(card)
+            }
+            root.addView(row)
+        }
+
+        val uploadBtn = Button(this).apply {
+            text = "Upload Photo from Gallery"
+            isAllCaps = false
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(12).toFloat()
+                setColor(accentColor)
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(44)
+            ).apply { topMargin = dp(4) }
+            setOnClickListener {
+                dialogRef?.dismiss()
+                wallpaperPickerLauncher.launch("image/*")
+            }
+        }
+        root.addView(uploadBtn)
+
+        val scroll = ScrollView(this).apply { addView(root) }
+
+        dialogRef = AlertDialog.Builder(this)
+            .setTitle("Background Wallpaper")
+            .setView(scroll)
+            .setNeutralButton("Default Dark") { _, _ ->
+                store.wallpaperId = BrowserStore.WALLPAPER_NONE
+                applyWallpaperUi()
+                renderQuickSites()
+                syncUi()
+                Toast.makeText(this, "Default dark background restored", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Close", null)
+            .create()
+        dialogRef.show()
     }
 
     private fun showEntriesDialog(title: String, entries: List<SavedEntry>, isHistory: Boolean) {
@@ -3077,20 +3346,26 @@ class MainActivity : AppCompatActivity() {
                 else -> safeTitle
             }
 
-            val strokeColor = when {
+            val bmp = tab.previewBitmap
+            val isGlassCard = hasActiveWallpaper && (bmp == null || bmp.isRecycled || !hasSite)
+            val cardStroke = when {
                 isActive && isSeparateProfile -> profileColorFor(tab.profileId)
                 isActive -> ContextCompat.getColor(this@MainActivity, R.color.tb_accent)
                 isSeparateProfile -> profileColorFor(tab.profileId)
+                isGlassCard -> Color.parseColor("#66FFFFFF")
                 else -> Color.parseColor("#334155")
             }
 
             holder.previewFrame.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(24).toFloat()
-                setColor(ContextCompat.getColor(this@MainActivity, R.color.tb_surface))
+                setColor(
+                    if (isGlassCard) Color.parseColor("#440F172A")
+                    else ContextCompat.getColor(this@MainActivity, R.color.tb_surface)
+                )
                 setStroke(
                     dp(if (isActive) 2 else 1),
-                    strokeColor
+                    cardStroke
                 )
             }
 
@@ -3100,8 +3375,6 @@ class MainActivity : AppCompatActivity() {
                 tabManager.tabs.find { it.id == prevMountedId }?.let { tabManager.restoreWebViewToContainer(it) }
                 holder.mountedTabId = null
             }
-
-            val bmp = tab.previewBitmap
             if (bmp != null && !bmp.isRecycled && hasSite) {
                 holder.previewImage.setImageBitmap(bmp)
                 holder.previewImage.visibility = View.VISIBLE

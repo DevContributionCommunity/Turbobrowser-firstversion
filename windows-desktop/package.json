@@ -1,0 +1,57 @@
+{
+  "name": "turbobrowser-windows",
+  "productName": "TurboBrowser",
+  "version": "1.0.0",
+  "description": "Fast, private, multi-account desktop browser for Windows with isolated login spaces, persistent tabs, and built-in ad shield.",
+  "main": "src/main.js",
+  "author": "TurboBrowser",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win",
+    "build:portable": "electron-builder --win portable",
+    "check": "node --check src/main.js && node --check src/preload.js && node --check src/renderer/app.js"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.turbobrowser.desktop",
+    "productName": "TurboBrowser",
+    "asar": true,
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "assets/icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "TurboBrowser-${version}-${arch}-${target}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "TurboBrowser"
+    },
+    "portable": {
+      "artifactName": "TurboBrowser-Portable-${version}-${arch}.exe"
+    }
+  }
+}
