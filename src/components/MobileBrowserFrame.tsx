@@ -1136,74 +1136,103 @@ export function MobileBrowserFrame({
               })}
             </div>
 
-            {/* Synchronized Mini-Screen Quick-Scrub Filmstrip */}
-            <div
-              ref={miniStripRef}
-              className="no-scrollbar overflow-x-auto px-5 py-2"
-            >
-              <div className="mx-auto flex w-max items-center gap-2">
-                {tabs.map((tab) => {
-                  const isFocused = tab.id === focusedTabId;
-                  const isSeparateProfile = !tab.isIncognito && Boolean(tab.profileId && tab.profileId !== 'default');
-                  const badgeColor = tab.isIncognito
-                    ? '#7C3AED'
-                    : isSeparateProfile
-                      ? getProfileColor(tab.profileId)
-                      : config.accentColor;
+            {/* Synchronized Center-Scrub Mini-Screen Filmstrip (Compact so many tabs fit at once) */}
+            <div className="flex flex-col items-center">
+              <div
+                ref={miniStripRef}
+                onScroll={(e) => {
+                  const strip = e.currentTarget;
+                  const centerX = strip.scrollLeft + strip.clientWidth / 2;
+                  const buttons = strip.querySelectorAll<HTMLButtonElement>('[data-mini-tab]');
+                  let closestId: string | null = null;
+                  let bestDist = Infinity;
+                  buttons.forEach((btn) => {
+                    const mid = btn.offsetLeft + btn.offsetWidth / 2;
+                    const dist = Math.abs(mid - centerX);
+                    if (dist < bestDist) {
+                      bestDist = dist;
+                      closestId = btn.dataset.miniTab || null;
+                    }
+                  });
+                  if (closestId && closestId !== focusedTabId) {
+                    setFocusedTabId(closestId);
+                    const bigEl = carouselRef.current?.querySelector<HTMLElement>(
+                      `[data-tab-card="${closestId}"]`
+                    );
+                    bigEl?.scrollIntoView({ behavior: 'auto', inline: 'center', block: 'nearest' });
+                  }
+                }}
+                className="no-scrollbar w-full snap-x snap-mandatory overflow-x-auto px-[calc(50%-18px)] py-1.5"
+              >
+                <div className="flex w-max items-center gap-1.5">
+                  {tabs.map((tab) => {
+                    const isFocused = tab.id === focusedTabId;
+                    const isSeparateProfile = !tab.isIncognito && Boolean(tab.profileId && tab.profileId !== 'default');
+                    const badgeColor = tab.isIncognito
+                      ? '#7C3AED'
+                      : isSeparateProfile
+                        ? getProfileColor(tab.profileId)
+                        : config.accentColor;
 
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      data-mini-tab={tab.id}
-                      onClick={() => handleMiniTabClick(tab.id)}
-                      aria-label={`Jump to ${tab.title}`}
-                      title={tab.title}
-                      style={{
-                        borderColor: isFocused ? badgeColor : 'rgba(148,163,184,0.3)',
-                        boxShadow: isFocused ? `0 0 12px ${badgeColor}55` : undefined,
-                      }}
-                      className={`relative flex h-[64px] w-[46px] shrink-0 flex-col overflow-hidden rounded-[11px] border-2 bg-[#131A26] transition-all duration-150 ${
-                        isFocused ? 'scale-105 opacity-100' : 'scale-95 opacity-60 hover:opacity-90'
-                      }`}
-                    >
-                      <div className="h-2 w-full shrink-0 bg-[#0B0F17]" />
-                      <div className="flex flex-1 flex-col items-center justify-center gap-1 p-1">
-                        {tab.isIncognito ? (
-                          <EyeOff className="h-3.5 w-3.5 text-violet-300" />
-                        ) : tab.url ? (
-                          <SiteIcon
-                            name={deriveTitleFromUrl(tab.url)}
-                            url={tab.url}
-                            fallbackColor={badgeColor}
-                            className="h-5 w-5 rounded-md [&>svg]:h-3 [&>svg]:w-3 [&>span]:text-[9px]"
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        data-mini-tab={tab.id}
+                        onClick={() => handleMiniTabClick(tab.id)}
+                        aria-label={`Jump to ${tab.title}`}
+                        title={tab.title}
+                        style={{
+                          borderColor: isFocused ? badgeColor : 'rgba(148,163,184,0.3)',
+                          boxShadow: isFocused ? `0 0 10px ${badgeColor}66` : undefined,
+                        }}
+                        className={`relative flex h-[52px] w-[36px] shrink-0 snap-center flex-col overflow-hidden rounded-[8px] border-2 bg-[#131A26] transition-all duration-150 ${
+                          isFocused ? 'scale-110 opacity-100' : 'scale-90 opacity-55 hover:opacity-85'
+                        }`}
+                      >
+                        <div className="h-1.5 w-full shrink-0 bg-[#0B0F17]" />
+                        <div className="flex flex-1 flex-col items-center justify-center gap-0.5 p-0.5">
+                          {tab.isIncognito ? (
+                            <EyeOff className="h-3 w-3 text-violet-300" />
+                          ) : tab.url ? (
+                            <SiteIcon
+                              name={deriveTitleFromUrl(tab.url)}
+                              url={tab.url}
+                              fallbackColor={badgeColor}
+                              className="h-4 w-4 rounded [&>svg]:h-2.5 [&>svg]:w-2.5 [&>span]:text-[8px]"
+                            />
+                          ) : (
+                            <div className="grid w-full grid-cols-2 gap-0.5 px-0.5">
+                              <span className="h-1.5 rounded-[1.5px] bg-slate-600/70" />
+                              <span className="h-1.5 rounded-[1.5px] bg-slate-600/50" />
+                              <span className="h-1.5 rounded-[1.5px] bg-slate-600/50" />
+                              <span className="h-1.5 rounded-[1.5px] bg-slate-600/70" />
+                            </div>
+                          )}
+                          {tab.url && (
+                            <div className="w-full space-y-0.5 px-0.5 pt-0.5">
+                              <div className="h-[1.5px] w-full rounded bg-slate-700" />
+                              <div className="h-[1.5px] w-2/3 rounded bg-slate-700/80" />
+                            </div>
+                          )}
+                        </div>
+                        {(tab.isIncognito || isSeparateProfile) && (
+                          <span
+                            aria-hidden="true"
+                            style={{ backgroundColor: badgeColor }}
+                            className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full ring-1 ring-[#0B0F17]"
                           />
-                        ) : (
-                          <div className="grid w-full grid-cols-2 gap-0.5 px-0.5">
-                            <span className="h-2 rounded-[2px] bg-slate-600/70" />
-                            <span className="h-2 rounded-[2px] bg-slate-600/50" />
-                            <span className="h-2 rounded-[2px] bg-slate-600/50" />
-                            <span className="h-2 rounded-[2px] bg-slate-600/70" />
-                          </div>
                         )}
-                        {tab.url && (
-                          <div className="w-full space-y-0.5 px-0.5 pt-0.5">
-                            <div className="h-[2px] w-full rounded bg-slate-700" />
-                            <div className="h-[2px] w-2/3 rounded bg-slate-700/80" />
-                          </div>
-                        )}
-                      </div>
-                      {(tab.isIncognito || isSeparateProfile) && (
-                        <span
-                          aria-hidden="true"
-                          style={{ backgroundColor: badgeColor }}
-                          className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full ring-1 ring-[#0B0F17]"
-                        />
-                      )}
-                    </button>
-                  );
-                })}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
+              <div
+                aria-hidden="true"
+                style={{ backgroundColor: config.accentColor }}
+                className="mb-0.5 h-[3px] w-5 rounded-full opacity-85"
+              />
             </div>
 
             <div className="flex items-center justify-between gap-2 px-3.5 pt-1">

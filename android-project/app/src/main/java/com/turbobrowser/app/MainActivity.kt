@@ -54,6 +54,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.LinearSnapHelper
 import androidx.recyclerview.widget.PagerSnapHelper
 import androidx.recyclerview.widget.RecyclerView
 import androidx.webkit.ProfileStore
@@ -93,6 +94,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var recentsMiniStrip: RecyclerView
     private lateinit var recentsMiniAdapter: RecentsMiniStripAdapter
     private var focusedRecentsIndex = 0
+    private var miniSnapHelper: LinearSnapHelper? = null
+    private var isScrubbingMini = false
+    private var isUserDraggingBig = false
     private lateinit var recentsCloseAllBtn: ImageButton
     private lateinit var cbRecentsLiveMode: CheckBox
     private lateinit var recentsPrivateBtn: Button
@@ -359,7 +363,12 @@ class MainActivity : AppCompatActivity() {
         )
         recentsRecyclerView.adapter = recentsAdapter
 
-        recentsMiniStrip.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        val miniLayoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        recentsMiniStrip.layoutManager = miniLayoutManager
+        val snapMini = LinearSnapHelper()
+        snapMini.attachToRecyclerView(recentsMiniStrip)
+        miniSnapHelper = snapMini
+
         recentsMiniAdapter = RecentsMiniStripAdapter { index ->
             if (index !in tabManager.tabs.indices) return@RecentsMiniStripAdapter
             if (index == focusedRecentsIndex) {
@@ -377,15 +386,61 @@ class MainActivity : AppCompatActivity() {
                 recentsMiniStrip.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 recentsMiniAdapter.notifyItemChanged(prev)
                 recentsMiniAdapter.notifyItemChanged(index)
+                centerMiniPosition(index, smooth = true)
                 recentsRecyclerView.smoothScrollToPosition(index)
-                recentsMiniStrip.smoothScrollToPosition(index)
             }
         }
         recentsMiniStrip.adapter = recentsMiniAdapter
 
+        recentsMiniStrip.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                    isScrubbingMini = true
+                    isUserDraggingBig = false
+                } else if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                    if (isScrubbingMini) {
+                        val snapped = snapMini.findSnapView(miniLayoutManager)
+                        val pos = if (snapped != null) miniLayoutManager.getPosition(snapped) else RecyclerView.NO_POSITION
+                        if (pos != RecyclerView.NO_POSITION) {
+                            layoutManager.scrollToPositionWithOffset(pos, 0)
+                            recentsRecyclerView.post { applyCarouselScale(recentsRecyclerView) }
+                        }
+                    }
+                    isScrubbingMini = false
+                }
+            }
+
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                applyMiniStripScale(recyclerView)
+                if (!isScrubbingMini || isUserDraggingBig) return
+                val snapped = snapMini.findSnapView(miniLayoutManager)
+                val pos = if (snapped != null) miniLayoutManager.getPosition(snapped) else RecyclerView.NO_POSITION
+                if (pos != RecyclerView.NO_POSITION && pos != focusedRecentsIndex) {
+                    val prev = focusedRecentsIndex
+                    focusedRecentsIndex = pos
+                    recentsMiniStrip.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    recentsMiniAdapter.notifyItemChanged(prev)
+                    recentsMiniAdapter.notifyItemChanged(pos)
+                    // Instantly sync big card above with zero click required!
+                    layoutManager.scrollToPositionWithOffset(pos, 0)
+                    recentsRecyclerView.post { applyCarouselScale(recentsRecyclerView) }
+                }
+            }
+        })
+
         recentsRecyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                    isUserDraggingBig = true
+                    isScrubbingMini = false
+                } else if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                    isUserDraggingBig = false
+                }
+            }
+
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                 applyCarouselScale(recyclerView)
+                if (isScrubbingMini) return
                 val snapped = snapHelper.findSnapView(layoutManager)
                 val pos = if (snapped != null) layoutManager.getPosition(snapped) else RecyclerView.NO_POSITION
                 if (pos != RecyclerView.NO_POSITION && pos != focusedRecentsIndex) {
@@ -393,7 +448,7 @@ class MainActivity : AppCompatActivity() {
                     focusedRecentsIndex = pos
                     recentsMiniAdapter.notifyItemChanged(prev)
                     recentsMiniAdapter.notifyItemChanged(pos)
-                    recentsMiniStrip.smoothScrollToPosition(pos)
+                    centerMiniPosition(pos, smooth = true)
                 }
             }
         })
@@ -623,10 +678,42 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun applyMiniStripScale(recyclerView: RecyclerView) {
+        val centerX = recyclerView.width / 2f
+        if (centerX <= 0f) return
+        for (i in 0 until recyclerView.childCount) {
+            val child = recyclerView.getChildAt(i) ?: continue
+            val childCenter = (child.left + child.right) / 2f
+            val dist = (abs(centerX - childCenter) / (dp(MINI_ITEM_STRIDE_DP) * 2.4f)).coerceIn(0f, 1f)
+            val scale = 1.12f - dist * 0.22f
+            val alpha = 1f - dist * 0.42f
+            child.scaleX = scale
+            child.scaleY = scale
+            child.alpha = alpha
+        }
+    }
+
+    private fun centerMiniPosition(pos: Int, smooth: Boolean) {
+        val lm = recentsMiniStrip.layoutManager as? LinearLayoutManager ?: return
+        if (smooth) {
+            recentsMiniStrip.smoothScrollToPosition(pos)
+            recentsMiniStrip.postDelayed({
+                if (!isScrubbingMini && focusedRecentsIndex == pos) {
+                    lm.scrollToPositionWithOffset(pos, 0)
+                    applyMiniStripScale(recentsMiniStrip)
+                }
+            }, 220L)
+        } else {
+            lm.scrollToPositionWithOffset(pos, 0)
+            recentsMiniStrip.post { applyMiniStripScale(recentsMiniStrip) }
+        }
+    }
+
     private fun updateMiniStripPadding() {
         val screenW = resources.displayMetrics.widthPixels
-        val totalW = tabManager.tabs.size * dp(55)
-        val sidePad = ((screenW - totalW) / 2).coerceAtLeast(dp(16))
+        val itemW = dp(MINI_CARD_W_DP + MINI_CARD_SIDE_MARGIN_DP * 2)
+        // Always pad both sides to half-screen so even 1, 2, 4, or 5 tabs scrub freely across the exact center!
+        val sidePad = ((screenW - itemW) / 2).coerceAtLeast(dp(16))
         recentsMiniStrip.setPadding(sidePad, 0, sidePad, 0)
     }
 
@@ -709,9 +796,10 @@ class MainActivity : AppCompatActivity() {
             isRecentsOpen = true
 
             recentsRecyclerView.scrollToPosition(target)
-            recentsMiniStrip.scrollToPosition(target)
+            centerMiniPosition(target, smooth = false)
             recentsRecyclerView.post {
                 applyCarouselScale(recentsRecyclerView)
+                applyMiniStripScale(recentsMiniStrip)
             }
 
             uiHandler.removeCallbacks(recentsLiveRefreshRunnable)
@@ -2913,10 +3001,11 @@ class MainActivity : AppCompatActivity() {
                 clipToOutline = true
                 isClickable = true
                 isFocusable = true
-                layoutParams = RecyclerView.LayoutParams(dp(48), dp(66)).apply {
-                    marginEnd = dp(7)
-                    topMargin = dp(6)
-                    bottomMargin = dp(6)
+                layoutParams = RecyclerView.LayoutParams(dp(MINI_CARD_W_DP), dp(MINI_CARD_H_DP)).apply {
+                    marginStart = dp(MINI_CARD_SIDE_MARGIN_DP)
+                    marginEnd = dp(MINI_CARD_SIDE_MARGIN_DP)
+                    topMargin = dp(5)
+                    bottomMargin = dp(5)
                 }
             }
 
@@ -2929,7 +3018,7 @@ class MainActivity : AppCompatActivity() {
 
             val iconText = TextView(parent.context).apply {
                 gravity = Gravity.CENTER
-                textSize = 14f
+                textSize = 12f
                 setTextColor(Color.WHITE)
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 layoutParams = FrameLayout.LayoutParams(
@@ -2940,7 +3029,7 @@ class MainActivity : AppCompatActivity() {
 
             val iconImg = ImageView(parent.context).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
-                setPadding(dp(11), dp(18), dp(11), dp(18))
+                setPadding(dp(8), dp(14), dp(8), dp(14))
                 visibility = View.GONE
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
@@ -2961,10 +3050,10 @@ class MainActivity : AppCompatActivity() {
             }
 
             val badgeDot = View(parent.context).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(8), dp(8)).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(6), dp(6)).apply {
                     gravity = Gravity.TOP or Gravity.END
-                    topMargin = dp(4)
-                    marginEnd = dp(4)
+                    topMargin = dp(3)
+                    marginEnd = dp(3)
                 }
                 visibility = View.GONE
             }
@@ -2995,16 +3084,16 @@ class MainActivity : AppCompatActivity() {
 
             holder.card.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(11).toFloat()
+                cornerRadius = dp(8).toFloat()
                 setColor(brandColor)
                 setStroke(
                     dp(if (isFocused) 2 else 1),
                     if (isFocused) accentColor else Color.parseColor("#475569")
                 )
             }
-            holder.card.alpha = if (isFocused) 1f else 0.60f
-            holder.card.scaleX = if (isFocused) 1.07f else 0.94f
-            holder.card.scaleY = if (isFocused) 1.07f else 0.94f
+            holder.card.alpha = if (isFocused) 1f else 0.58f
+            holder.card.scaleX = if (isFocused) 1.12f else 0.92f
+            holder.card.scaleY = if (isFocused) 1.12f else 0.92f
 
             val bmp = tab.previewBitmap
             if (bmp != null && !bmp.isRecycled && hasSite) {
@@ -3059,6 +3148,10 @@ class MainActivity : AppCompatActivity() {
         private const val HOLD_OPEN_TABS_MS = 250L
         private const val HOLD_VISUAL_DELAY_MS = 60L
         private const val RECENTS_LIVE_REFRESH_MS = 900L
+        private const val MINI_CARD_W_DP = 38
+        private const val MINI_CARD_H_DP = 54
+        private const val MINI_CARD_SIDE_MARGIN_DP = 3
+        private const val MINI_ITEM_STRIDE_DP = MINI_CARD_W_DP + MINI_CARD_SIDE_MARGIN_DP * 2
         private const val KEY_SESSION_UNLOCKED = "session_unlocked"
         private const val DESKTOP_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
