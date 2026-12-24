@@ -38,6 +38,26 @@ object TurboAppCatalog {
             iconRes = R.drawable.ic_youtube_music,
             badgeText = "MUSIC",
             accentHex = "#FF0033"
+        ),
+        TurboBuiltInApp(
+            id = "app-turbo-saver",
+            name = "Turbo Saver",
+            shortName = "Saver",
+            subtitle = "Download Reels, YouTube, X, Pinterest, Audio & Images HD",
+            appUri = BrowserStore.APP_URI_TURBO_SAVER,
+            iconRes = R.drawable.ic_turbo_saver,
+            badgeText = "SAVER",
+            accentHex = "#0EA5E9"
+        ),
+        TurboBuiltInApp(
+            id = "app-exam-studio",
+            name = "Exam Studio",
+            shortName = "Exam Studio",
+            subtitle = "Govt exam Photo, Signature, KB/MB compressor & JPG/PNG/WEBP",
+            appUri = BrowserStore.APP_URI_EXAM_STUDIO,
+            iconRes = R.drawable.ic_exam_studio,
+            badgeText = "GOVT EXAM",
+            accentHex = "#10B981"
         )
     )
 }

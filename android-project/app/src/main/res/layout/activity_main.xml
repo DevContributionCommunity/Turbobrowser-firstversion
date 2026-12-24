@@ -647,6 +647,28 @@
         android:focusable="true"
         android:visibility="gone" />
 
+    <!-- Full-Screen Glass Built-in Turbo Saver Downloader Overlay -->
+    <FrameLayout
+        android:id="@+id/turboSaverOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#F5070A10"
+        android:clickable="true"
+        android:elevation="28dp"
+        android:focusable="true"
+        android:visibility="gone" />
+
+    <!-- Full-Screen Glass Built-in Exam Studio (Govt Exam Photo & Signature) Overlay -->
+    <FrameLayout
+        android:id="@+id/examStudioOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#F5070A10"
+        android:clickable="true"
+        android:elevation="28dp"
+        android:focusable="true"
+        android:visibility="gone" />
+
     <!-- Dedicated 1dp Headless Audio WebView Host (keeps ad-free YouTube Music alive in background) -->
     <FrameLayout
         android:id="@+id/musicAudioHost"

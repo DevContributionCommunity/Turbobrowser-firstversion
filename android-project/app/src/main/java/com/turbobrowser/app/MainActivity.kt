@@ -90,6 +90,13 @@ class MainActivity : AppCompatActivity() {
                 saveAndApplyCustomWallpaper(uri)
             }
         }
+    private var pendingExamImagePurpose: String = ExamStudioController.PURPOSE_PHOTO
+    private val examImagePickerLauncher =
+        registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            if (uri != null && ::examStudioController.isInitialized) {
+                examStudioController.onImagePicked(uri, pendingExamImagePurpose)
+            }
+        }
     private lateinit var pageProgress: ProgressBar
     private lateinit var webViewContainer: FrameLayout
     private lateinit var homeScreen: View
@@ -128,6 +135,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnAppsHubClose: ImageButton
     private var isAppsHubOpen = false
     private lateinit var ytMusicController: YouTubeMusicPlayerController
+    private lateinit var turboSaverController: TurboSaverController
+    private lateinit var examStudioController: ExamStudioController
     private val uiHandler = Handler(Looper.getMainLooper())
     private val persistTabsRunnable = Runnable {
         if (!::tabManager.isInitialized) return@Runnable
@@ -315,6 +324,41 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        turboSaverController = TurboSaverController(
+            activity = this,
+            store = store,
+            overlayRoot = findViewById(R.id.turboSaverOverlay),
+            hasWallpaperProvider = { hasActiveWallpaper },
+            onOpenInBrowser = { targetUrl ->
+                tabManager.createTab(initialUrl = targetUrl, isIncognito = false, switchToTab = true, initialDesktopMode = store.desktopMode)
+                persistOpenTabs()
+                syncUi()
+            },
+            onVisibilityChanged = {
+                val idx = tabManager.findBuiltInAppTabIndex(BrowserStore.APP_URI_TURBO_SAVER)
+                if (idx in tabManager.tabs.indices && !turboSaverController.isOpen) {
+                    tabManager.tabs[idx].showingHome = true
+                }
+                syncUi()
+            }
+        )
+        examStudioController = ExamStudioController(
+            activity = this,
+            store = store,
+            overlayRoot = findViewById(R.id.examStudioOverlay),
+            hasWallpaperProvider = { hasActiveWallpaper },
+            onPickImage = { purpose ->
+                pendingExamImagePurpose = purpose
+                examImagePickerLauncher.launch("image/*")
+            },
+            onVisibilityChanged = {
+                val idx = tabManager.findBuiltInAppTabIndex(BrowserStore.APP_URI_EXAM_STUDIO)
+                if (idx in tabManager.tabs.indices && !examStudioController.isOpen) {
+                    tabManager.tabs[idx].showingHome = true
+                }
+                syncUi()
+            }
+        )
         recentsLiveMode = store.recentsLiveMode
         cbRecentsLiveMode.isChecked = recentsLiveMode
 
@@ -374,6 +418,10 @@ class MainActivity : AppCompatActivity() {
                     }
                 } else if (::ytMusicController.isInitialized && ytMusicController.handleBack()) {
                     // Handled cleanly inside YouTube Music overlay (minimizes while audio keeps playing)
+                } else if (::turboSaverController.isInitialized && turboSaverController.handleBack()) {
+                    // Minimized Turbo Saver cleanly
+                } else if (::examStudioController.isInitialized && examStudioController.handleBack()) {
+                    // Minimized Exam Studio cleanly
                 } else if (isAppsHubOpen) {
                     closeAppsHubOverlay()
                 } else if (isSettingsOpen) {
@@ -474,11 +522,11 @@ class MainActivity : AppCompatActivity() {
                 tabManager.restoreAllWebViewsToContainer()
                 val tab = tabManager.tabs.getOrNull(index)
                 tabManager.switchTo(index)
-                if (tab != null && BrowserStore.isYtMusicUrl(tab.url)) {
+                if (tab != null && BrowserStore.isBuiltInAppUrl(tab.url)) {
                     tab.showingHome = false
                     persistOpenTabs()
                     closeRecentsOverlay()
-                    openYouTubeMusicApp()
+                    openBuiltInApp(tab.url)
                     return@RecentsCarouselAdapter
                 }
                 // Tapping a card that has a website opens directly back into the live site!
@@ -521,11 +569,11 @@ class MainActivity : AppCompatActivity() {
                 tabManager.restoreAllWebViewsToContainer()
                 val tab = tabManager.tabs.getOrNull(index)
                 tabManager.switchTo(index)
-                if (tab != null && BrowserStore.isYtMusicUrl(tab.url)) {
+                if (tab != null && BrowserStore.isBuiltInAppUrl(tab.url)) {
                     tab.showingHome = false
                     persistOpenTabs()
                     closeRecentsOverlay()
-                    openYouTubeMusicApp()
+                    openBuiltInApp(tab.url)
                     return@RecentsMiniStripAdapter
                 }
                 if (tab != null && tab.url.isNotBlank() && tab.url != "about:blank") {
@@ -1219,7 +1267,7 @@ class MainActivity : AppCompatActivity() {
         persistOpenTabs(flush = true)
         val hasActivePage = !tabManager.activeTab?.url.isNullOrBlank() &&
             tabManager.activeTab?.url != "about:blank" &&
-            !BrowserStore.isYtMusicUrl(tabManager.activeTab?.url)
+            !BrowserStore.isBuiltInAppUrl(tabManager.activeTab?.url)
         val track = if (::ytMusicController.isInitialized) ytMusicController.currentTrack else null
         val hasMusicPlaying = ::ytMusicController.isInitialized && ytMusicController.isPlaying && track != null
         if (hasMusicPlaying && track != null && !isFinishing) {
@@ -1677,9 +1725,52 @@ class MainActivity : AppCompatActivity() {
         ytMusicController.openOverlay()
     }
 
+    private fun openBuiltInApp(appUri: String) {
+        when {
+            BrowserStore.isYtMusicUrl(appUri) -> openYouTubeMusicApp()
+            BrowserStore.isTurboSaverUrl(appUri) -> openTurboSaverApp()
+            BrowserStore.isExamStudioUrl(appUri) -> openExamStudioApp()
+        }
+    }
+
+    private fun openOrCreateAppTab(appUri: String, title: String) {
+        val existingIdx = tabManager.findBuiltInAppTabIndex(appUri)
+        if (existingIdx >= 0) {
+            tabManager.switchTo(existingIdx)
+            tabManager.tabs[existingIdx].title = title
+            tabManager.tabs[existingIdx].showingHome = false
+        } else {
+            tabManager.createTab(
+                initialUrl = appUri,
+                isIncognito = false,
+                switchToTab = true,
+                profileId = "default",
+                profileLabel = "APP",
+                initialDesktopMode = false,
+                initialTitle = title,
+                initialShowingHome = false,
+                loadImmediately = false
+            )
+        }
+        persistOpenTabs()
+        urlInput.clearFocus()
+    }
+
+    private fun openTurboSaverApp() {
+        if (!::turboSaverController.isInitialized) return
+        openOrCreateAppTab(BrowserStore.APP_URI_TURBO_SAVER, "Turbo Saver")
+        turboSaverController.openOverlay()
+    }
+
+    private fun openExamStudioApp() {
+        if (!::examStudioController.isInitialized) return
+        openOrCreateAppTab(BrowserStore.APP_URI_EXAM_STUDIO, "Exam Studio")
+        examStudioController.openOverlay()
+    }
+
     private fun navigateSite(site: QuickSite) {
-        if (BrowserStore.isYtMusicUrl(site.url)) {
-            openYouTubeMusicApp()
+        if (BrowserStore.isBuiltInAppUrl(site.url)) {
+            openBuiltInApp(site.url)
             return
         }
         val rawTarget = resolveInputToUrl(site.url)
@@ -1761,11 +1852,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun syncUi() {
         val active = tabManager.activeTab
-        val hasRealUrl = !active?.url.isNullOrBlank() && active?.url != "about:blank"
+        val hasRealUrl = !active?.url.isNullOrBlank() &&
+            active?.url != "about:blank" &&
+            !BrowserStore.isBuiltInAppUrl(active?.url)
         val showWeb = active != null && !active.showingHome && hasRealUrl
 
         val musicOpen = ::ytMusicController.isInitialized && ytMusicController.isOpen
-        val overlayCovering = isRecentsOpen || isSettingsOpen || isAppsHubOpen || musicOpen
+        val saverOpen = ::turboSaverController.isInitialized && turboSaverController.isOpen
+        val examOpen = ::examStudioController.isInitialized && examStudioController.isOpen
+        val overlayCovering = isRecentsOpen || isSettingsOpen || isAppsHubOpen || musicOpen || saverOpen || examOpen
         homeScreen.visibility = if (showWeb || overlayCovering) View.GONE else View.VISIBLE
         bottomDockOuter.visibility = if (overlayCovering) View.GONE else View.VISIBLE
         webViewContainer.visibility = if (showWeb && !overlayCovering) View.VISIBLE else if (showWeb) View.INVISIBLE else View.GONE
@@ -2086,11 +2181,16 @@ class MainActivity : AppCompatActivity() {
                 iconFrame.addView(letterFallback)
                 iconFrame.addView(faviconView)
 
-                if (BrowserStore.isYtMusicUrl(site.url)) {
+                if (BrowserStore.isBuiltInAppUrl(site.url)) {
+                    val (bgHex, iconRes) = when {
+                        BrowserStore.isYtMusicUrl(site.url) -> "#FF0033" to R.drawable.ic_youtube_music
+                        BrowserStore.isTurboSaverUrl(site.url) -> "#0EA5E9" to R.drawable.ic_turbo_saver
+                        else -> "#10B981" to R.drawable.ic_exam_studio
+                    }
                     iconFrame.background = GradientDrawable().apply {
                         shape = GradientDrawable.RECTANGLE
                         cornerRadius = dp(15).toFloat()
-                        setColor(Color.parseColor("#FF0033"))
+                        setColor(Color.parseColor(bgHex))
                         if (homeEditMode) {
                             setStroke(dp(2), accentColor, dp(4).toFloat(), dp(3).toFloat())
                         } else {
@@ -2099,7 +2199,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     letterFallback.visibility = View.GONE
                     faviconView.setPadding(dp(5), dp(5), dp(5), dp(5))
-                    faviconView.setImageResource(R.drawable.ic_youtube_music)
+                    faviconView.setImageResource(iconRes)
                     faviconView.visibility = View.VISIBLE
                 } else {
                     FaviconLoader.loadInto(site.url, faviconView) {
@@ -3181,9 +3281,7 @@ class MainActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 setOnClickListener {
                     closeAppsHubOverlay()
-                    if (BrowserStore.isYtMusicUrl(app.appUri)) {
-                        openYouTubeMusicApp()
-                    }
+                    openBuiltInApp(app.appUri)
                 }
             }
 
@@ -3483,6 +3581,12 @@ class MainActivity : AppCompatActivity() {
         }
         if (::ytMusicController.isInitialized) {
             ytMusicController.refreshTheme()
+        }
+        if (::turboSaverController.isInitialized) {
+            turboSaverController.refreshTheme()
+        }
+        if (::examStudioController.isInitialized) {
+            examStudioController.refreshTheme()
         }
         if (isSettingsOpen) {
             renderSettingsOverlayItems()
@@ -3876,34 +3980,37 @@ class MainActivity : AppCompatActivity() {
             val tab = tabManager.tabs[position]
             val isActive = position == tabManager.activeIndex
             val isYtMusicTab = BrowserStore.isYtMusicUrl(tab.url)
+            val isSaverTab = BrowserStore.isTurboSaverUrl(tab.url)
+            val isExamTab = BrowserStore.isExamStudioUrl(tab.url)
+            val isBuiltInTab = isYtMusicTab || isSaverTab || isExamTab
             val hasSite = tab.url.isNotBlank() && tab.url != "about:blank"
             val host = when {
                 isYtMusicTab -> "Built-in Ad-Free Audio"
+                isSaverTab -> "HD Video · Reel · Audio Saver"
+                isExamTab -> "Govt Exam Photo & Signature"
                 hasSite -> FaviconLoader.hostOf(tab.url).ifBlank { tab.url }
                 else -> "Speed Dial Home"
             }
-            val isSeparateProfile = !tab.isIncognito && !isYtMusicTab && safeProfileName(tab.profileId) != "default"
-            val badgeColor = if (isYtMusicTab) {
-                Color.parseColor("#FF0033")
-            } else if (tab.isIncognito) {
-                ContextCompat.getColor(this@MainActivity, R.color.tb_incognito)
-            } else if (isSeparateProfile) {
-                profileColorFor(tab.profileId)
-            } else if (hasSite) {
-                FaviconLoader.brandColorFor(tab.url)
-            } else {
-                ContextCompat.getColor(this@MainActivity, R.color.tb_accent)
+            val isSeparateProfile = !tab.isIncognito && !isBuiltInTab && safeProfileName(tab.profileId) != "default"
+            val badgeColor = when {
+                isYtMusicTab -> Color.parseColor("#FF0033")
+                isSaverTab -> Color.parseColor("#0EA5E9")
+                isExamTab -> Color.parseColor("#10B981")
+                tab.isIncognito -> ContextCompat.getColor(this@MainActivity, R.color.tb_incognito)
+                isSeparateProfile -> profileColorFor(tab.profileId)
+                hasSite -> FaviconLoader.brandColorFor(tab.url)
+                else -> ContextCompat.getColor(this@MainActivity, R.color.tb_accent)
             }
 
             val currentMusicTrack = if (isYtMusicTab && ::ytMusicController.isInitialized) ytMusicController.currentTrack else null
             val currentMusicPlaying = isYtMusicTab && ::ytMusicController.isInitialized && ytMusicController.isPlaying
 
-            val safeTitle = if (isYtMusicTab) {
-                currentMusicTrack?.title ?: "YouTube Music"
-            } else if (tab.title == "about:blank" || tab.title.isBlank()) {
-                if (hasSite) host else if (tab.isIncognito) "Private Tab" else "Home"
-            } else {
-                tab.title
+            val safeTitle = when {
+                isYtMusicTab -> currentMusicTrack?.title ?: "YouTube Music"
+                isSaverTab -> "Turbo Saver"
+                isExamTab -> "Exam Studio"
+                tab.title == "about:blank" || tab.title.isBlank() -> if (hasSite) host else if (tab.isIncognito) "Private Tab" else "Home"
+                else -> tab.title
             }
 
             holder.iconFrame.background = GradientDrawable().apply {
@@ -3913,6 +4020,8 @@ class MainActivity : AppCompatActivity() {
             }
             holder.iconBadgeText.text = when {
                 isYtMusicTab -> "♫"
+                isSaverTab -> "↓"
+                isExamTab -> "E"
                 tab.isIncognito -> "P"
                 isSeparateProfile && tab.profileLabel.isNotBlank() -> tab.profileLabel.take(2).uppercase()
                 else -> safeTitle.trim().firstOrNull()?.uppercase() ?: "T"
@@ -3921,14 +4030,20 @@ class MainActivity : AppCompatActivity() {
             holder.iconBadgeImg.setImageDrawable(null)
             holder.iconBadgeImg.visibility = View.GONE
 
-            if (isYtMusicTab) {
-                holder.iconBadgeImg.setImageResource(R.drawable.ic_youtube_music)
+            if (isBuiltInTab) {
+                holder.fallbackIcon.tag = null
+                val appIcon = when {
+                    isYtMusicTab -> R.drawable.ic_youtube_music
+                    isSaverTab -> R.drawable.ic_turbo_saver
+                    else -> R.drawable.ic_exam_studio
+                }
+                holder.iconBadgeImg.setImageResource(appIcon)
                 holder.iconBadgeImg.visibility = View.VISIBLE
                 holder.iconBadgeText.visibility = View.GONE
-                if (currentMusicTrack != null && currentMusicTrack.thumbnailUrl.isNotBlank()) {
+                if (isYtMusicTab && currentMusicTrack != null && currentMusicTrack.thumbnailUrl.isNotBlank()) {
                     YouTubeMusicEngine.loadThumbnail(currentMusicTrack.thumbnailUrl, holder.fallbackIcon, R.drawable.ic_youtube_music)
                 } else {
-                    holder.fallbackIcon.setImageResource(R.drawable.ic_youtube_music)
+                    holder.fallbackIcon.setImageResource(appIcon)
                 }
             } else {
                 holder.fallbackIcon.tag = null
@@ -3963,15 +4078,19 @@ class MainActivity : AppCompatActivity() {
 
             holder.titleView.text = when {
                 isYtMusicTab -> if (currentMusicPlaying) "♫ YouTube Music · Playing" else "YouTube Music"
+                isSaverTab -> "Turbo Saver"
+                isExamTab -> "Exam Studio"
                 tab.isIncognito -> "Private · $safeTitle"
                 isSeparateProfile && tab.profileLabel.isNotBlank() -> "${tab.profileLabel} · $safeTitle"
                 else -> safeTitle
             }
 
             val bmp = tab.previewBitmap
-            val isGlassCard = hasActiveWallpaper && (bmp == null || bmp.isRecycled || !hasSite || isYtMusicTab)
+            val isGlassCard = hasActiveWallpaper && (bmp == null || bmp.isRecycled || !hasSite || isBuiltInTab)
             val cardStroke = when {
                 isYtMusicTab -> Color.parseColor("#FF2E5B")
+                isSaverTab -> Color.parseColor("#38BDF8")
+                isExamTab -> Color.parseColor("#34D399")
                 isActive && isSeparateProfile -> profileColorFor(tab.profileId)
                 isActive -> ContextCompat.getColor(this@MainActivity, R.color.tb_accent)
                 isSeparateProfile -> profileColorFor(tab.profileId)
@@ -3985,23 +4104,25 @@ class MainActivity : AppCompatActivity() {
                 setColor(
                     when {
                         isYtMusicTab -> Color.parseColor("#992A0812")
+                        isSaverTab -> Color.parseColor("#99082032")
+                        isExamTab -> Color.parseColor("#9906241B")
                         isGlassCard -> Color.parseColor("#440F172A")
                         else -> ContextCompat.getColor(this@MainActivity, R.color.tb_surface)
                     }
                 )
                 setStroke(
-                    dp(if (isActive || isYtMusicTab) 2 else 1),
+                    dp(if (isActive || isBuiltInTab) 2 else 1),
                     cardStroke
                 )
             }
 
-            val showLiveWeb = recentsLiveMode && hasSite && !isYtMusicTab
+            val showLiveWeb = recentsLiveMode && hasSite && !isBuiltInTab
             val prevMountedId = holder.mountedTabId
             if (prevMountedId != null && (!showLiveWeb || prevMountedId != tab.id)) {
                 tabManager.tabs.find { it.id == prevMountedId }?.let { tabManager.restoreWebViewToContainer(it) }
                 holder.mountedTabId = null
             }
-            if (bmp != null && !bmp.isRecycled && hasSite && !isYtMusicTab) {
+            if (bmp != null && !bmp.isRecycled && hasSite && !isBuiltInTab) {
                 holder.previewImage.setImageBitmap(bmp)
                 holder.previewImage.visibility = View.VISIBLE
             } else {
@@ -4022,6 +4143,8 @@ class MainActivity : AppCompatActivity() {
                 isYtMusicTab && currentMusicTrack != null && currentMusicPlaying -> "${currentMusicTrack.artist} · Playing in background"
                 isYtMusicTab && currentMusicTrack != null -> "${currentMusicTrack.artist} · Paused · Tap to resume"
                 isYtMusicTab -> "Spotify-Style Ad-Free Music · Tap to open"
+                isSaverTab -> "Save Reels, YouTube, X, Audio & Images · Tap to open"
+                isExamTab -> "SSC · UPSC · RRB · IBPS Photo & Signature · Tap to open"
                 tab.showingHome && hasSite -> "$host · Tap to resume"
                 else -> host
             }
@@ -4262,16 +4385,23 @@ class MainActivity : AppCompatActivity() {
             val tab = tabManager.tabs[position]
             val isFocused = position == focusedRecentsIndex
             val isYtMusicTab = BrowserStore.isYtMusicUrl(tab.url)
+            val isSaverTab = BrowserStore.isTurboSaverUrl(tab.url)
+            val isExamTab = BrowserStore.isExamStudioUrl(tab.url)
+            val isBuiltInTab = isYtMusicTab || isSaverTab || isExamTab
             val hasSite = tab.url.isNotBlank() && tab.url != "about:blank"
-            val isSeparateProfile = !tab.isIncognito && !isYtMusicTab && safeProfileName(tab.profileId) != "default"
+            val isSeparateProfile = !tab.isIncognito && !isBuiltInTab && safeProfileName(tab.profileId) != "default"
             val accentColor = when {
                 isYtMusicTab -> Color.parseColor("#FF2E5B")
+                isSaverTab -> Color.parseColor("#38BDF8")
+                isExamTab -> Color.parseColor("#34D399")
                 tab.isIncognito -> ContextCompat.getColor(this@MainActivity, R.color.tb_incognito)
                 isSeparateProfile -> profileColorFor(tab.profileId)
                 else -> ContextCompat.getColor(this@MainActivity, R.color.tb_accent)
             }
             val brandColor = when {
                 isYtMusicTab -> Color.parseColor("#FF0033")
+                isSaverTab -> Color.parseColor("#0EA5E9")
+                isExamTab -> Color.parseColor("#10B981")
                 tab.isIncognito -> ContextCompat.getColor(this@MainActivity, R.color.tb_incognito)
                 hasSite -> FaviconLoader.brandColorFor(tab.url)
                 else -> Color.parseColor("#1E293B")
@@ -4291,12 +4421,17 @@ class MainActivity : AppCompatActivity() {
             holder.card.scaleY = if (isFocused) 1.12f else 0.92f
 
             val bmp = tab.previewBitmap
-            if (isYtMusicTab) {
+            if (isBuiltInTab) {
+                val appIcon = when {
+                    isYtMusicTab -> R.drawable.ic_youtube_music
+                    isSaverTab -> R.drawable.ic_turbo_saver
+                    else -> R.drawable.ic_exam_studio
+                }
                 holder.previewImg.setImageDrawable(null)
                 holder.previewImg.visibility = View.GONE
                 holder.iconBg.visibility = View.VISIBLE
-                holder.iconBg.setBackgroundColor(Color.parseColor("#FF0033"))
-                holder.iconImg.setImageResource(R.drawable.ic_youtube_music)
+                holder.iconBg.setBackgroundColor(brandColor)
+                holder.iconImg.setImageResource(appIcon)
                 holder.iconImg.visibility = View.VISIBLE
                 holder.iconText.visibility = View.GONE
             } else if (bmp != null && !bmp.isRecycled && hasSite) {

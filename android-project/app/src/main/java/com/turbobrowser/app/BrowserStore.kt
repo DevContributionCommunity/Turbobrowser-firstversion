@@ -149,11 +149,26 @@ class BrowserStore(context: Context) {
         const val WALLPAPER_CUSTOM = "custom"
 
         const val APP_URI_YT_MUSIC = "turboapp://youtube-music"
+        const val APP_URI_TURBO_SAVER = "turboapp://turbo-saver"
+        const val APP_URI_EXAM_STUDIO = "turboapp://exam-studio"
 
         fun isYtMusicUrl(url: String?): Boolean {
             if (url.isNullOrBlank()) return false
             return url.trim().equals(APP_URI_YT_MUSIC, ignoreCase = true)
         }
+
+        fun isTurboSaverUrl(url: String?): Boolean {
+            if (url.isNullOrBlank()) return false
+            return url.trim().equals(APP_URI_TURBO_SAVER, ignoreCase = true)
+        }
+
+        fun isExamStudioUrl(url: String?): Boolean {
+            if (url.isNullOrBlank()) return false
+            return url.trim().equals(APP_URI_EXAM_STUDIO, ignoreCase = true)
+        }
+
+        fun isBuiltInAppUrl(url: String?): Boolean =
+            isYtMusicUrl(url) || isTurboSaverUrl(url) || isExamStudioUrl(url)
     }
 
     fun getLockedPackages(): MutableSet<String> {
@@ -554,4 +569,114 @@ class BrowserStore(context: Context) {
         }
         prefs.edit().putString(key, arr.toString()).apply()
     }
+
+    fun getSavedDownloads(): MutableList<SavedDownloadItem> {
+        val raw = prefs.getString("turbo_saver_downloads", null) ?: return mutableListOf()
+        val out = mutableListOf<SavedDownloadItem>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                out.add(
+                    SavedDownloadItem(
+                        id = obj.optString("id", "$i"),
+                        title = obj.optString("title", "Downloaded file"),
+                        platform = obj.optString("platform", "Media"),
+                        fileName = obj.optString("fileName", "file"),
+                        sourceUrl = obj.optString("sourceUrl", ""),
+                        sizeLabel = obj.optString("sizeLabel", ""),
+                        timestamp = obj.optLong("timestamp", 0L)
+                    )
+                )
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
+    fun addSavedDownload(item: SavedDownloadItem) {
+        val list = getSavedDownloads()
+        list.removeAll { it.id == item.id }
+        list.add(0, item)
+        val trimmed = if (list.size > 60) list.subList(0, 60) else list
+        saveDownloadList(trimmed)
+    }
+
+    fun removeSavedDownload(id: String) {
+        val list = getSavedDownloads()
+        list.removeAll { it.id == id }
+        saveDownloadList(list)
+    }
+
+    private fun saveDownloadList(list: List<SavedDownloadItem>) {
+        val arr = JSONArray()
+        for (item in list) {
+            arr.put(
+                JSONObject()
+                    .put("id", item.id)
+                    .put("title", item.title)
+                    .put("platform", item.platform)
+                    .put("fileName", item.fileName)
+                    .put("sourceUrl", item.sourceUrl)
+                    .put("sizeLabel", item.sizeLabel)
+                    .put("timestamp", item.timestamp)
+            )
+        }
+        prefs.edit().putString("turbo_saver_downloads", arr.toString()).apply()
+    }
+
+    fun getSavedExamFiles(): MutableList<SavedDownloadItem> {
+        val raw = prefs.getString("exam_studio_files", null) ?: return mutableListOf()
+        val out = mutableListOf<SavedDownloadItem>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                out.add(
+                    SavedDownloadItem(
+                        id = obj.optString("id", "$i"),
+                        title = obj.optString("title", "Exam File"),
+                        platform = obj.optString("platform", "Photo"),
+                        fileName = obj.optString("fileName", "exam.jpg"),
+                        sourceUrl = obj.optString("sourceUrl", ""),
+                        sizeLabel = obj.optString("sizeLabel", ""),
+                        timestamp = obj.optLong("timestamp", 0L)
+                    )
+                )
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
+    fun addSavedExamFile(item: SavedDownloadItem) {
+        val list = getSavedExamFiles()
+        list.removeAll { it.id == item.id }
+        list.add(0, item)
+        val trimmed = if (list.size > 40) list.subList(0, 40) else list
+        val arr = JSONArray()
+        for (it in trimmed) {
+            arr.put(
+                JSONObject()
+                    .put("id", it.id)
+                    .put("title", it.title)
+                    .put("platform", it.platform)
+                    .put("fileName", it.fileName)
+                    .put("sourceUrl", it.sourceUrl)
+                    .put("sizeLabel", it.sizeLabel)
+                    .put("timestamp", it.timestamp)
+            )
+        }
+        prefs.edit().putString("exam_studio_files", arr.toString()).apply()
+    }
 }
+
+data class SavedDownloadItem(
+    val id: String,
+    val title: String,
+    val platform: String,
+    val fileName: String,
+    val sourceUrl: String,
+    val sizeLabel: String,
+    val timestamp: Long
+)
