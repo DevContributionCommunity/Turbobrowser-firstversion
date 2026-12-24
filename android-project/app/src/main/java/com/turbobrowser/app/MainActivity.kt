@@ -833,12 +833,16 @@ class MainActivity : AppCompatActivity() {
             recentsOverlay.visibility = View.VISIBLE
             recentsOverlay.animate().alpha(1f).setDuration(170).start()
             isRecentsOpen = true
+            // Hide Home screen, bottom search bar, and floating site button so ONLY the pure wallpaper shows behind Recents!
+            homeScreen.visibility = View.GONE
+            bottomDockOuter.visibility = View.GONE
+            btnPageMenu.visibility = View.GONE
+            pageProgress.visibility = View.GONE
+            webViewContainer.visibility = View.INVISIBLE
             if (hasActiveWallpaper) {
-                // Keep live WebViews attached & INVISIBLE (never GONE) so wallpaper shines seamlessly behind Recents
-                webViewContainer.visibility = View.INVISIBLE
                 appWallpaperBg.visibility = View.VISIBLE
                 appWallpaperScrim.visibility = View.VISIBLE
-                recentsOverlay.setBackgroundColor(Color.parseColor("#4D050912"))
+                recentsOverlay.setBackgroundColor(Color.parseColor("#38050912"))
             } else {
                 recentsOverlay.setBackgroundColor(Color.parseColor("#F5070A10"))
             }
@@ -1558,13 +1562,14 @@ class MainActivity : AppCompatActivity() {
         val hasRealUrl = !active?.url.isNullOrBlank() && active?.url != "about:blank"
         val showWeb = active != null && !active.showingHome && hasRealUrl
 
-        homeScreen.visibility = if (showWeb) View.GONE else View.VISIBLE
+        homeScreen.visibility = if (showWeb || isRecentsOpen) View.GONE else View.VISIBLE
+        bottomDockOuter.visibility = if (isRecentsOpen) View.GONE else View.VISIBLE
         webViewContainer.visibility = if (showWeb && !isRecentsOpen) View.VISIBLE else if (showWeb) View.INVISIBLE else View.GONE
         val showWallpaper = hasActiveWallpaper && (!showWeb || isRecentsOpen)
         appWallpaperBg.visibility = if (showWallpaper) View.VISIBLE else View.GONE
         appWallpaperScrim.visibility = if (showWallpaper) View.VISIBLE else View.GONE
-        btnReload.visibility = if (showWeb) View.VISIBLE else View.GONE
-        btnPageMenu.visibility = if (showWeb) View.VISIBLE else View.GONE
+        btnReload.visibility = if (showWeb && !isRecentsOpen) View.VISIBLE else View.GONE
+        btnPageMenu.visibility = if (showWeb && !isRecentsOpen) View.VISIBLE else View.GONE
         if (showWeb) btnPageMenu.bringToFront()
 
         val displayHost = if (showWeb) {
