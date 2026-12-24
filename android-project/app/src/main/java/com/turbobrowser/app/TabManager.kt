@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.FrameLayout
 import java.util.UUID
@@ -49,7 +50,9 @@ class TabManager(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
         )
-        webView.visibility = View.GONE
+        // Keep background tabs INVISIBLE (not GONE) so Chromium keeps them laid out & alive for chats/Gmail/OTP.
+        webView.visibility = View.INVISIBLE
+        webView.isEnabled = false
         container.addView(webView)
 
         val tab = BrowserTab(
@@ -78,18 +81,89 @@ class TabManager(
             captureActiveSnapshot()
         }
         activeIndex = index
+        applyContainerVisibility()
+    }
+
+    fun applyContainerVisibility() {
         tabs.forEachIndexed { idx, tab ->
-            tab.webView.visibility = if (idx == activeIndex) View.VISIBLE else View.GONE
+            if (tab.webView.parent === container) {
+                val isCurrent = idx == activeIndex
+                tab.webView.visibility = if (isCurrent) View.VISIBLE else View.INVISIBLE
+                tab.webView.isEnabled = isCurrent
+                if (isCurrent) {
+                    tab.webView.bringToFront()
+                }
+            }
+        }
+    }
+
+    fun mountWebViewInto(tab: BrowserTab, targetParent: FrameLayout) {
+        if (tab.webView.parent !== targetParent) {
+            (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
+            targetParent.addView(
+                tab.webView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+        tab.webView.visibility = View.VISIBLE
+        tab.webView.isEnabled = true
+        tab.webView.isFocusable = true
+        tab.webView.isFocusableInTouchMode = true
+        try {
+            tab.webView.onResume()
+        } catch (_: Exception) {
+        }
+        tab.webView.requestLayout()
+    }
+
+    fun restoreWebViewToContainer(tab: BrowserTab) {
+        if (tab.webView.parent === container) return
+        if (tab.url.isNotBlank() && tab.url != "about:blank") {
+            captureSnapshotFor(tab)
+        }
+        (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
+        container.addView(
+            tab.webView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        applyContainerVisibility()
+    }
+
+    fun restoreAllWebViewsToContainer() {
+        var changed = false
+        tabs.forEach { tab ->
+            if (tab.webView.parent !== container) {
+                if (tab.url.isNotBlank() && tab.url != "about:blank") {
+                    captureSnapshotFor(tab)
+                }
+                (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
+                container.addView(
+                    tab.webView,
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                )
+                changed = true
+            }
+        }
+        if (changed) {
+            applyContainerVisibility()
         }
     }
 
     fun closeTab(index: Int): Boolean {
         if (index !in tabs.indices) return false
         val removed = tabs.removeAt(index)
-        removed.previewBitmap?.recycle()
         removed.previewBitmap = null
         removed.faviconBitmap = null
-        container.removeView(removed.webView)
+        (removed.webView.parent as? ViewGroup)?.removeView(removed.webView)
         removed.webView.stopLoading()
         removed.webView.destroy()
 
@@ -103,18 +177,15 @@ class TabManager(
             activeIndex > index -> activeIndex - 1
             else -> activeIndex
         }
-        tabs.forEachIndexed { idx, tab ->
-            tab.webView.visibility = if (idx == activeIndex) View.VISIBLE else View.GONE
-        }
+        applyContainerVisibility()
         return false
     }
 
     fun closeAllTabs() {
         tabs.forEach {
-            it.previewBitmap?.recycle()
             it.previewBitmap = null
             it.faviconBitmap = null
-            container.removeView(it.webView)
+            (it.webView.parent as? ViewGroup)?.removeView(it.webView)
             it.webView.stopLoading()
             it.webView.destroy()
         }
@@ -124,17 +195,22 @@ class TabManager(
     }
 
     /**
-     * Captures a live WebView snapshot safely. Keeps the last good snapshot even
-     * when the user toggles back to Home so cards never turn blank or show about:blank.
+     * Captures a live WebView snapshot safely without prematurely recycling a bitmap
+     * that a RecyclerView ImageView might still be drawing on the current frame.
      */
     fun captureActiveSnapshot() {
         val tab = activeTab ?: return
-        if (tab.showingHome || tab.url.isBlank() || tab.url == "about:blank") return
+        if (tab.showingHome) return
+        captureSnapshotFor(tab)
+    }
+
+    fun captureSnapshotFor(tab: BrowserTab): Boolean {
+        if (tab.url.isBlank() || tab.url == "about:blank") return false
         val w = tab.webView.width
         val h = tab.webView.height
-        if (w <= 0 || h <= 0) return
+        if (w <= 0 || h <= 0) return false
 
-        try {
+        return try {
             val scale = (380f / w.toFloat()).coerceAtMost(0.58f)
             val bmpW = (w * scale).toInt().coerceAtLeast(1)
             val bmpH = (h * scale).toInt().coerceAtLeast(1)
@@ -142,10 +218,10 @@ class TabManager(
             val canvas = Canvas(bitmap)
             canvas.scale(scale, scale)
             tab.webView.draw(canvas)
-            tab.previewBitmap?.recycle()
             tab.previewBitmap = bitmap
+            true
         } catch (_: Exception) {
-            // Preserve existing snapshot cleanly on transient draw errors
+            false
         }
     }
 }

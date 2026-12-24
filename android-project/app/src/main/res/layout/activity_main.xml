@@ -337,6 +337,17 @@
                 android:paddingStart="14dp"
                 android:paddingEnd="14dp">
 
+                <CheckBox
+                    android:id="@+id/cbRecentsLiveMode"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="4dp"
+                    android:buttonTint="@color/tb_accent"
+                    android:contentDescription="Use live tabs inside cards"
+                    android:gravity="center"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp" />
+
                 <Button
                     android:id="@+id/btnRecentsPrivate"
                     style="?attr/borderlessButtonStyle"
@@ -344,8 +355,8 @@
                     android:layout_height="44dp"
                     android:layout_weight="1"
                     android:minWidth="0dp"
-                    android:paddingStart="8dp"
-                    android:paddingEnd="8dp"
+                    android:paddingStart="6dp"
+                    android:paddingEnd="6dp"
                     android:text="Private"
                     android:textAllCaps="false"
                     android:textColor="#E2E8F0"

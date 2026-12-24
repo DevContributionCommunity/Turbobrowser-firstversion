@@ -222,6 +222,7 @@ export function MobileBrowserFrame({
   const carouselRef = useRef<HTMLDivElement | null>(null);
   const miniStripRef = useRef<HTMLDivElement | null>(null);
   const [focusedTabId, setFocusedTabId] = useState<string>(activeTab.id);
+  const [recentsLiveMode, setRecentsLiveMode] = useState(false);
   const cardDragRef = useRef<{
     tabId: string;
     startX: number;
@@ -1041,6 +1042,7 @@ export function MobileBrowserFrame({
                           suppressCardClickRef.current = false;
                           return;
                         }
+                        if (recentsLiveMode && tab.url) return;
                         onSwitchTab(tab.id);
                         setSheet('none');
                       }}
@@ -1081,7 +1083,9 @@ export function MobileBrowserFrame({
                           <div className="space-y-2 border-t border-slate-800/90 pt-3">
                             <div className="h-14 w-full rounded-xl bg-[#1B2434]" />
                             <div className="flex items-center justify-between text-[10.5px] text-slate-400">
-                              <span>Tap to switch instantly</span>
+                              <span>
+                                {recentsLiveMode ? 'Live card active · Scroll/type inside' : 'Tap to switch instantly'}
+                              </span>
                               <span className="font-mono">
                                 {tab.isDesktopMode ? 'Desktop' : 'Mobile'}
                               </span>
@@ -1203,6 +1207,18 @@ export function MobileBrowserFrame({
             </div>
 
             <div className="flex items-center justify-between gap-2 px-3.5 pt-1">
+              <label
+                title="Live mode: interact directly inside cards without opening full-screen"
+                className="flex h-10 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-slate-700/80 bg-[#131A26] hover:border-sky-400/60"
+              >
+                <input
+                  type="checkbox"
+                  checked={recentsLiveMode}
+                  onChange={(e) => setRecentsLiveMode(e.target.checked)}
+                  className="h-4 w-4 cursor-pointer rounded accent-sky-500"
+                />
+              </label>
+
               <button
                 type="button"
                 onClick={() => {
