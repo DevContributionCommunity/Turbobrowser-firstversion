@@ -3,8 +3,14 @@ package com.turbobrowser.app
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Rect
+import android.os.Build
+import android.os.Handler
+import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.webkit.WebView
 import android.widget.FrameLayout
 import java.util.UUID
@@ -121,7 +127,7 @@ class TabManager(
 
     fun restoreWebViewToContainer(tab: BrowserTab) {
         if (tab.webView.parent === container) return
-        if (tab.url.isNotBlank() && tab.url != "about:blank") {
+        if (tab.url.isNotBlank() && tab.url != "about:blank" && tab.webView.visibility == View.VISIBLE) {
             captureSnapshotFor(tab)
         }
         (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
@@ -139,7 +145,7 @@ class TabManager(
         var changed = false
         tabs.forEach { tab ->
             if (tab.webView.parent !== container) {
-                if (tab.url.isNotBlank() && tab.url != "about:blank") {
+                if (tab.url.isNotBlank() && tab.url != "about:blank" && tab.webView.visibility == View.VISIBLE) {
                     captureSnapshotFor(tab)
                 }
                 (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
@@ -195,8 +201,117 @@ class TabManager(
     }
 
     /**
+     * Checks a 5x5 grid of pixels to detect blank/solid white, grey, or black frames
+     * returned when a hardware-accelerated WebView hasn't painted into a software canvas.
+     */
+    private fun isBlankOrSolid(bitmap: Bitmap): Boolean {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 8 || h < 8) return true
+        val cols = 5
+        val rows = 5
+        var minR = 255
+        var maxR = 0
+        var minG = 255
+        var maxG = 0
+        var minB = 255
+        var maxB = 0
+        for (ry in 0 until rows) {
+            val y = ((ry + 0.5f) * h / rows).toInt().coerceIn(0, h - 1)
+            for (rx in 0 until cols) {
+                val x = ((rx + 0.5f) * w / cols).toInt().coerceIn(0, w - 1)
+                val px = bitmap.getPixel(x, y)
+                val r = Color.red(px)
+                val g = Color.green(px)
+                val b = Color.blue(px)
+                if (r < minR) minR = r
+                if (r > maxR) maxR = r
+                if (g < minG) minG = g
+                if (g > maxG) maxG = g
+                if (b < minB) minB = b
+                if (b > maxB) maxB = b
+            }
+        }
+        val spread = maxOf(maxR - minR, maxG - minG, maxB - minB)
+        return spread < 10
+    }
+
+    /**
+     * Captures the REAL GPU-composited pixels of a visible WebView using PixelCopy (API 26+)
+     * so big cards and mini strip thumbnails always match what the user sees — never solid blank boxes.
+     */
+    fun captureViewWithPixelCopy(
+        window: Window,
+        targetView: View,
+        tab: BrowserTab,
+        handler: Handler,
+        onDone: (Bitmap?) -> Unit
+    ) {
+        if (tab.url.isBlank() || tab.url == "about:blank") {
+            onDone(null)
+            return
+        }
+        if (targetView.visibility != View.VISIBLE || !targetView.isShown) {
+            onDone(null)
+            return
+        }
+        val vw = targetView.width
+        val vh = targetView.height
+        val decor = window.decorView
+        if (vw < 40 || vh < 40 || decor.width < 40 || decor.height < 40) {
+            onDone(null)
+            return
+        }
+
+        val loc = IntArray(2)
+        targetView.getLocationInWindow(loc)
+        val rawLeft = loc[0]
+        val rawTop = loc[1]
+        val rawRight = rawLeft + vw
+        val rawBottom = rawTop + vh
+
+        val clampedLeft = rawLeft.coerceIn(0, decor.width)
+        val clampedTop = rawTop.coerceIn(0, decor.height)
+        val clampedRight = rawRight.coerceIn(0, decor.width)
+        val clampedBottom = rawBottom.coerceIn(0, decor.height)
+
+        val visW = clampedRight - clampedLeft
+        val visH = clampedBottom - clampedTop
+        // Ignore tiny sliver peeks at the screen edge so mini cards don't capture cropped strips
+        if (visW < (vw * 0.65f).toInt() || visH < (vh * 0.55f).toInt()) {
+            onDone(null)
+            return
+        }
+
+        val scale = (360f / visW.toFloat()).coerceAtMost(0.55f)
+        val bmpW = (visW * scale).toInt().coerceAtLeast(1)
+        val bmpH = (visH * scale).toInt().coerceAtLeast(1)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                val dest = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+                val srcRect = Rect(clampedLeft, clampedTop, clampedRight, clampedBottom)
+                PixelCopy.request(window, srcRect, dest, { result ->
+                    if (result == PixelCopy.SUCCESS && !isBlankOrSolid(dest)) {
+                        tab.previewBitmap = dest
+                        onDone(dest)
+                    } else {
+                        onDone(null)
+                    }
+                }, handler)
+                return
+            } catch (_: Exception) {
+                // Fall through to software capture guard below
+            }
+        }
+
+        val ok = captureSnapshotFor(tab)
+        onDone(if (ok) tab.previewBitmap else null)
+    }
+
+    /**
      * Captures a live WebView snapshot safely without prematurely recycling a bitmap
-     * that a RecyclerView ImageView might still be drawing on the current frame.
+     * and WITHOUT ever overwriting a good screenshot with a blank/solid frame.
      */
     fun captureActiveSnapshot() {
         val tab = activeTab ?: return
@@ -206,20 +321,26 @@ class TabManager(
 
     fun captureSnapshotFor(tab: BrowserTab): Boolean {
         if (tab.url.isBlank() || tab.url == "about:blank") return false
+        // CRITICAL: Never draw an INVISIBLE Chromium WebView — it paints solid blank white/grey frames!
+        if (tab.webView.visibility != View.VISIBLE) return false
         val w = tab.webView.width
         val h = tab.webView.height
         if (w <= 0 || h <= 0) return false
 
         return try {
-            val scale = (380f / w.toFloat()).coerceAtMost(0.58f)
+            val scale = (360f / w.toFloat()).coerceAtMost(0.55f)
             val bmpW = (w * scale).toInt().coerceAtLeast(1)
             val bmpH = (h * scale).toInt().coerceAtLeast(1)
-            val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.RGB_565)
+            val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
             canvas.scale(scale, scale)
             tab.webView.draw(canvas)
-            tab.previewBitmap = bitmap
-            true
+            if (isBlankOrSolid(bitmap)) {
+                false
+            } else {
+                tab.previewBitmap = bitmap
+                true
+            }
         } catch (_: Exception) {
             false
         }

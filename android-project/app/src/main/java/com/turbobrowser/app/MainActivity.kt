@@ -103,8 +103,8 @@ class MainActivity : AppCompatActivity() {
     private var recentsLiveMode = false
     private val recentsLiveRefreshRunnable = object : Runnable {
         override fun run() {
-            if (!isRecentsOpen || recentsLiveMode) return
-            refreshVisibleRecentsSnapshots()
+            if (!isRecentsOpen || !recentsLiveMode) return
+            refreshLiveCardsPixelCopy()
             uiHandler.postDelayed(this, RECENTS_LIVE_REFRESH_MS)
         }
     }
@@ -400,20 +400,24 @@ class MainActivity : AppCompatActivity() {
 
         cbRecentsLiveMode.setOnCheckedChangeListener { _, checked ->
             if (recentsLiveMode == checked) return@setOnCheckedChangeListener
-            recentsLiveMode = checked
-            store.recentsLiveMode = checked
             if (checked) {
-                uiHandler.removeCallbacks(recentsLiveRefreshRunnable)
+                recentsLiveMode = true
+                store.recentsLiveMode = true
                 recentsAdapter.notifyDataSetChanged()
+                uiHandler.removeCallbacks(recentsLiveRefreshRunnable)
+                uiHandler.postDelayed(recentsLiveRefreshRunnable, 650L)
                 Toast.makeText(this, "Live mode ON — use sites inside cards", Toast.LENGTH_SHORT).show()
             } else {
-                tabManager.restoreAllWebViewsToContainer()
-                recentsAdapter.notifyDataSetChanged()
-                if (isRecentsOpen) {
-                    uiHandler.removeCallbacks(recentsLiveRefreshRunnable)
-                    uiHandler.postDelayed(recentsLiveRefreshRunnable, RECENTS_LIVE_REFRESH_MS)
+                // Capture REAL GPU pixels of every currently visible live card BEFORE moving WebViews back!
+                uiHandler.removeCallbacks(recentsLiveRefreshRunnable)
+                snapshotVisibleLiveCardsThen {
+                    recentsLiveMode = false
+                    store.recentsLiveMode = false
+                    tabManager.restoreAllWebViewsToContainer()
+                    recentsAdapter.notifyDataSetChanged()
+                    recentsMiniAdapter.notifyDataSetChanged()
+                    Toast.makeText(this, "Live mode OFF — tap card to open full", Toast.LENGTH_SHORT).show()
                 }
-                Toast.makeText(this, "Live mode OFF — tap card to open full", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -626,8 +630,8 @@ class MainActivity : AppCompatActivity() {
         recentsMiniStrip.setPadding(sidePad, 0, sidePad, 0)
     }
 
-    private fun refreshVisibleRecentsSnapshots() {
-        if (!isRecentsOpen || recentsLiveMode) return
+    private fun refreshLiveCardsPixelCopy() {
+        if (!isRecentsOpen || !recentsLiveMode) return
         val lm = recentsRecyclerView.layoutManager as? LinearLayoutManager ?: return
         val first = lm.findFirstVisibleItemPosition().coerceAtLeast(0)
         val last = lm.findLastVisibleItemPosition().coerceAtMost(tabManager.tabs.lastIndex)
@@ -636,14 +640,10 @@ class MainActivity : AppCompatActivity() {
         for (pos in first..last) {
             val tab = tabManager.tabs.getOrNull(pos) ?: continue
             if (tab.url.isBlank() || tab.url == "about:blank") continue
-            if (tabManager.captureSnapshotFor(tab)) {
-                val bmp = tab.previewBitmap ?: continue
-                if (bmp.isRecycled) continue
-                val cardHolder = recentsRecyclerView.findViewHolderForAdapterPosition(pos) as? RecentsCarouselAdapter.CardHolder
-                if (cardHolder != null && !recentsLiveMode) {
-                    cardHolder.previewImage.setImageBitmap(bmp)
-                    cardHolder.previewImage.visibility = View.VISIBLE
-                }
+            val cardHolder = recentsRecyclerView.findViewHolderForAdapterPosition(pos) as? RecentsCarouselAdapter.CardHolder ?: continue
+            if (cardHolder.mountedTabId != tab.id) continue
+            tabManager.captureViewWithPixelCopy(window, cardHolder.liveWebHost, tab, uiHandler) { bmp ->
+                if (bmp == null || bmp.isRecycled) return@captureViewWithPixelCopy
                 val miniHolder = recentsMiniStrip.findViewHolderForAdapterPosition(pos) as? RecentsMiniStripAdapter.MiniHolder
                 if (miniHolder != null) {
                     miniHolder.previewImg.setImageBitmap(bmp)
@@ -654,29 +654,87 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun openRecentsOverlay() {
-        tabManager.captureActiveSnapshot()
-        recentsLiveMode = store.recentsLiveMode
-        cbRecentsLiveMode.isChecked = recentsLiveMode
-        val target = tabManager.activeIndex.coerceIn(0, (tabManager.tabs.size - 1).coerceAtLeast(0))
-        focusedRecentsIndex = target
-        updateMiniStripPadding()
-        recentsAdapter.notifyDataSetChanged()
-        recentsMiniAdapter.notifyDataSetChanged()
-        recentsOverlay.alpha = 0f
-        recentsOverlay.visibility = View.VISIBLE
-        recentsOverlay.animate().alpha(1f).setDuration(170).start()
-        isRecentsOpen = true
+    private fun snapshotVisibleLiveCardsThen(onAllDone: () -> Unit) {
+        val lm = recentsRecyclerView.layoutManager as? LinearLayoutManager
+        if (lm == null || tabManager.tabs.isEmpty()) {
+            onAllDone()
+            return
+        }
+        val first = lm.findFirstVisibleItemPosition().coerceAtLeast(0)
+        val last = lm.findLastVisibleItemPosition().coerceAtMost(tabManager.tabs.lastIndex)
+        val targets = mutableListOf<Pair<BrowserTab, View>>()
+        for (pos in first..last) {
+            val tab = tabManager.tabs.getOrNull(pos) ?: continue
+            if (tab.url.isBlank() || tab.url == "about:blank") continue
+            val cardHolder = recentsRecyclerView.findViewHolderForAdapterPosition(pos) as? RecentsCarouselAdapter.CardHolder ?: continue
+            if (cardHolder.mountedTabId == tab.id && cardHolder.liveWebHost.isShown) {
+                targets.add(tab to cardHolder.liveWebHost)
+            }
+        }
+        if (targets.isEmpty()) {
+            onAllDone()
+            return
+        }
+        var finished = false
+        var remaining = targets.size
+        val finishOnce = {
+            if (!finished) {
+                finished = true
+                onAllDone()
+            }
+        }
+        uiHandler.postDelayed({ finishOnce() }, 120L)
+        targets.forEach { (tab, view) ->
+            tabManager.captureViewWithPixelCopy(window, view, tab, uiHandler) {
+                remaining--
+                if (remaining <= 0) {
+                    finishOnce()
+                }
+            }
+        }
+    }
 
-        recentsRecyclerView.scrollToPosition(target)
-        recentsMiniStrip.scrollToPosition(target)
-        recentsRecyclerView.post {
-            applyCarouselScale(recentsRecyclerView)
+    private fun openRecentsOverlay() {
+        val showOverlayNow = {
+            recentsLiveMode = store.recentsLiveMode
+            cbRecentsLiveMode.isChecked = recentsLiveMode
+            val target = tabManager.activeIndex.coerceIn(0, (tabManager.tabs.size - 1).coerceAtLeast(0))
+            focusedRecentsIndex = target
+            updateMiniStripPadding()
+            recentsAdapter.notifyDataSetChanged()
+            recentsMiniAdapter.notifyDataSetChanged()
+            recentsOverlay.alpha = 0f
+            recentsOverlay.visibility = View.VISIBLE
+            recentsOverlay.animate().alpha(1f).setDuration(170).start()
+            isRecentsOpen = true
+
+            recentsRecyclerView.scrollToPosition(target)
+            recentsMiniStrip.scrollToPosition(target)
+            recentsRecyclerView.post {
+                applyCarouselScale(recentsRecyclerView)
+            }
+
+            uiHandler.removeCallbacks(recentsLiveRefreshRunnable)
+            if (recentsLiveMode) {
+                uiHandler.postDelayed(recentsLiveRefreshRunnable, 650L)
+            }
         }
 
-        uiHandler.removeCallbacks(recentsLiveRefreshRunnable)
-        if (!recentsLiveMode) {
-            uiHandler.postDelayed(recentsLiveRefreshRunnable, RECENTS_LIVE_REFRESH_MS)
+        val active = tabManager.activeTab
+        if (active != null && !active.showingHome && active.url.isNotBlank() && active.url != "about:blank" && active.webView.visibility == View.VISIBLE) {
+            var launched = false
+            val launchOnce = {
+                if (!launched) {
+                    launched = true
+                    showOverlayNow()
+                }
+            }
+            uiHandler.postDelayed({ launchOnce() }, 70L)
+            tabManager.captureViewWithPixelCopy(window, active.webView, active, uiHandler) {
+                launchOnce()
+            }
+        } else {
+            showOverlayNow()
         }
     }
 
@@ -1092,7 +1150,12 @@ class MainActivity : AppCompatActivity() {
                 if (view === tabManager.activeTab?.webView) {
                     pageProgress.visibility = View.GONE
                     syncUi()
-                    uiHandler.postDelayed({ tabManager.captureActiveSnapshot() }, 350L)
+                    val finishedTab = tabManager.activeTab
+                    uiHandler.postDelayed({
+                        if (finishedTab != null && !isRecentsOpen && finishedTab === tabManager.activeTab && !finishedTab.showingHome) {
+                            tabManager.captureViewWithPixelCopy(window, finishedTab.webView, finishedTab, uiHandler) { }
+                        }
+                    }, 450L)
                 }
             }
         }
@@ -2663,21 +2726,21 @@ class MainActivity : AppCompatActivity() {
                 holder.mountedTabId = null
             }
 
-            if (showLiveWeb) {
+            val bmp = tab.previewBitmap
+            if (bmp != null && !bmp.isRecycled && hasSite) {
+                holder.previewImage.setImageBitmap(bmp)
+                holder.previewImage.visibility = View.VISIBLE
+            } else {
+                holder.previewImage.setImageDrawable(null)
                 holder.previewImage.visibility = View.GONE
+            }
+
+            if (showLiveWeb) {
                 holder.liveWebHost.visibility = View.VISIBLE
                 tabManager.mountWebViewInto(tab, holder.liveWebHost)
                 holder.mountedTabId = tab.id
             } else {
                 holder.liveWebHost.visibility = View.GONE
-                val bmp = tab.previewBitmap
-                if (bmp != null && !bmp.isRecycled && hasSite) {
-                    holder.previewImage.setImageBitmap(bmp)
-                    holder.previewImage.visibility = View.VISIBLE
-                } else {
-                    holder.previewImage.setImageDrawable(null)
-                    holder.previewImage.visibility = View.GONE
-                }
             }
 
             holder.fallbackText.text = safeTitle
@@ -2995,7 +3058,7 @@ class MainActivity : AppCompatActivity() {
         private const val REQUEST_NOTIFICATIONS = 2001
         private const val HOLD_OPEN_TABS_MS = 250L
         private const val HOLD_VISUAL_DELAY_MS = 60L
-        private const val RECENTS_LIVE_REFRESH_MS = 1_200L
+        private const val RECENTS_LIVE_REFRESH_MS = 900L
         private const val KEY_SESSION_UNLOCKED = "session_unlocked"
         private const val DESKTOP_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
