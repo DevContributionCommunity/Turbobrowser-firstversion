@@ -118,7 +118,16 @@ class MainActivity : AppCompatActivity() {
     private lateinit var recentsPrivateBtn: Button
     private lateinit var recentsNewTabBtn: Button
     private lateinit var recentsDoneBtn: Button
+    private lateinit var settingsOverlay: FrameLayout
+    private lateinit var settingsItemsContainer: LinearLayout
+    private lateinit var btnSettingsClose: ImageButton
+    private var isSettingsOpen = false
     private val uiHandler = Handler(Looper.getMainLooper())
+    private val persistTabsRunnable = Runnable {
+        if (!::tabManager.isInitialized) return@Runnable
+        val (tabs, activeIdx) = tabManager.exportPersistableTabs()
+        store.saveOpenTabs(tabs, activeIdx, flush = false)
+    }
     private var isRecentsOpen = false
     private var recentsLiveMode = false
     private val recentsLiveRefreshRunnable = object : Runnable {
@@ -226,6 +235,15 @@ class MainActivity : AppCompatActivity() {
         recentsPrivateBtn = findViewById(R.id.btnRecentsPrivate)
         recentsNewTabBtn = findViewById(R.id.btnRecentsNewTab)
         recentsDoneBtn = findViewById(R.id.btnRecentsDone)
+        settingsOverlay = findViewById(R.id.settingsOverlay)
+        settingsItemsContainer = findViewById(R.id.settingsItemsContainer)
+        btnSettingsClose = findViewById(R.id.btnSettingsClose)
+        btnSettingsClose.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#33FFFFFF"))
+            setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+        }
+        btnSettingsClose.setOnClickListener { closeSettingsOverlay() }
         recentsLiveMode = store.recentsLiveMode
         cbRecentsLiveMode.isChecked = recentsLiveMode
 
@@ -283,6 +301,8 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         hideLockOverlay()
                     }
+                } else if (isSettingsOpen) {
+                    closeSettingsOverlay()
                 } else if (isRecentsOpen) {
                     closeRecentsOverlay()
                 } else {
@@ -370,7 +390,8 @@ class MainActivity : AppCompatActivity() {
         val snapHelper = PagerSnapHelper()
         snapHelper.attachToRecyclerView(recentsRecyclerView)
 
-        recentsRecyclerView.setItemViewCacheSize(4)
+        recentsRecyclerView.setHasFixedSize(true)
+        recentsRecyclerView.setItemViewCacheSize(6)
 
         recentsAdapter = RecentsCarouselAdapter(
             cardWidth = cardW,
@@ -400,6 +421,9 @@ class MainActivity : AppCompatActivity() {
 
         val miniLayoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         recentsMiniStrip.layoutManager = miniLayoutManager
+        recentsMiniStrip.setHasFixedSize(true)
+        recentsMiniStrip.itemAnimator = null
+        recentsMiniStrip.setItemViewCacheSize(14)
         val snapMini = LinearSnapHelper()
         snapMini.attachToRecyclerView(recentsMiniStrip)
         miniSnapHelper = snapMini
@@ -1195,6 +1219,10 @@ class MainActivity : AppCompatActivity() {
         settings.javaScriptCanOpenWindowsAutomatically = false
 
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            settings.offscreenPreRaster = false
+        }
+        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         if (store.desktopMode) {
             settings.userAgentString = DESKTOP_USER_AGENT
         }
@@ -1248,6 +1276,9 @@ class MainActivity : AppCompatActivity() {
                         view?.evaluateJavascript(DESKTOP_VIEWPORT_JS, null)
                     }
                 }
+                if (store.adBlockEnabled && AdBlockEngine.isYouTubeHost(url)) {
+                    view?.evaluateJavascript(AdBlockEngine.youtubeAdKillerJs, null)
+                }
                 if (store.backgroundPlayEnabled) {
                     view?.evaluateJavascript(AdBlockEngine.backgroundKeepAliveJs, null)
                 }
@@ -1262,6 +1293,12 @@ class MainActivity : AppCompatActivity() {
                 val tab = tabManager.tabs.find { it.webView === view }
                 if (tab?.isDesktopMode == true) {
                     view?.evaluateJavascript(DESKTOP_VIEWPORT_JS, null)
+                }
+                if (store.adBlockEnabled) {
+                    view?.evaluateJavascript(AdBlockEngine.cosmeticFilterJs, null)
+                    if (AdBlockEngine.isYouTubeHost(url)) {
+                        view?.evaluateJavascript(AdBlockEngine.youtubeAdKillerJs, null)
+                    }
                 }
                 if (view === tabManager.activeTab?.webView) {
                     uiHandler.postDelayed({ tabManager.captureActiveSnapshot() }, 280L)
@@ -1289,16 +1326,20 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (store.adBlockEnabled) {
                     view?.evaluateJavascript(AdBlockEngine.cosmeticFilterJs, null)
+                    if (AdBlockEngine.isYouTubeHost(url)) {
+                        view?.evaluateJavascript(AdBlockEngine.youtubeAdKillerJs, null)
+                    }
                 }
                 if (store.backgroundPlayEnabled) {
                     view?.evaluateJavascript(AdBlockEngine.backgroundKeepAliveJs, null)
                 }
+                tabManager.hibernateIdleTabsIfNeeded()
                 if (view === tabManager.activeTab?.webView) {
                     pageProgress.visibility = View.GONE
                     syncUi()
                     val finishedTab = tabManager.activeTab
                     uiHandler.postDelayed({
-                        if (finishedTab != null && !isRecentsOpen && finishedTab === tabManager.activeTab && !finishedTab.showingHome) {
+                        if (finishedTab != null && !isRecentsOpen && !isSettingsOpen && finishedTab === tabManager.activeTab && !finishedTab.showingHome) {
                             tabManager.captureViewWithPixelCopy(window, finishedTab.webView, finishedTab, uiHandler) { }
                         }
                     }, 450L)
@@ -1562,14 +1603,15 @@ class MainActivity : AppCompatActivity() {
         val hasRealUrl = !active?.url.isNullOrBlank() && active?.url != "about:blank"
         val showWeb = active != null && !active.showingHome && hasRealUrl
 
-        homeScreen.visibility = if (showWeb || isRecentsOpen) View.GONE else View.VISIBLE
-        bottomDockOuter.visibility = if (isRecentsOpen) View.GONE else View.VISIBLE
-        webViewContainer.visibility = if (showWeb && !isRecentsOpen) View.VISIBLE else if (showWeb) View.INVISIBLE else View.GONE
-        val showWallpaper = hasActiveWallpaper && (!showWeb || isRecentsOpen)
+        val overlayCovering = isRecentsOpen || isSettingsOpen
+        homeScreen.visibility = if (showWeb || overlayCovering) View.GONE else View.VISIBLE
+        bottomDockOuter.visibility = if (overlayCovering) View.GONE else View.VISIBLE
+        webViewContainer.visibility = if (showWeb && !overlayCovering) View.VISIBLE else if (showWeb) View.INVISIBLE else View.GONE
+        val showWallpaper = hasActiveWallpaper && (!showWeb || overlayCovering)
         appWallpaperBg.visibility = if (showWallpaper) View.VISIBLE else View.GONE
         appWallpaperScrim.visibility = if (showWallpaper) View.VISIBLE else View.GONE
-        btnReload.visibility = if (showWeb && !isRecentsOpen) View.VISIBLE else View.GONE
-        btnPageMenu.visibility = if (showWeb && !isRecentsOpen) View.VISIBLE else View.GONE
+        btnReload.visibility = if (showWeb && !overlayCovering) View.VISIBLE else View.GONE
+        btnPageMenu.visibility = if (showWeb && !overlayCovering) View.VISIBLE else View.GONE
         if (showWeb) btnPageMenu.bringToFront()
 
         val displayHost = if (showWeb) {
@@ -2010,8 +2052,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun persistOpenTabs(flush: Boolean = false) {
         if (!::tabManager.isInitialized) return
-        val (tabs, activeIdx) = tabManager.exportPersistableTabs()
-        store.saveOpenTabs(tabs, activeIdx, flush)
+        uiHandler.removeCallbacks(persistTabsRunnable)
+        if (flush) {
+            val (tabs, activeIdx) = tabManager.exportPersistableTabs()
+            store.saveOpenTabs(tabs, activeIdx, flush = true)
+        } else {
+            uiHandler.postDelayed(persistTabsRunnable, 350L)
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -2743,103 +2790,210 @@ class MainActivity : AppCompatActivity() {
      * Contains all heavy tools moved out of the bottom dock.
      */
     private fun showSettingsHubDialog() {
-        val adStatus = if (store.adBlockEnabled) "ON (${AdBlockEngine.blockedCount} blocked)" else "OFF"
+        openSettingsOverlay()
+    }
+
+    private fun openSettingsOverlay() {
+        isSettingsOpen = true
+        renderSettingsOverlayItems()
+        homeScreen.visibility = View.GONE
+        bottomDockOuter.visibility = View.GONE
+        btnPageMenu.visibility = View.GONE
+        pageProgress.visibility = View.GONE
+        webViewContainer.visibility = View.INVISIBLE
+        if (hasActiveWallpaper) {
+            appWallpaperBg.visibility = View.VISIBLE
+            appWallpaperScrim.visibility = View.VISIBLE
+            settingsOverlay.setBackgroundColor(Color.parseColor("#38050912"))
+        } else {
+            settingsOverlay.setBackgroundColor(Color.parseColor("#F5070A10"))
+        }
+        settingsOverlay.alpha = 0f
+        settingsOverlay.visibility = View.VISIBLE
+        settingsOverlay.bringToFront()
+        settingsOverlay.animate().alpha(1f).setDuration(160).start()
+    }
+
+    private fun closeSettingsOverlay() {
+        if (!isSettingsOpen) return
+        settingsOverlay.animate().alpha(0f).setDuration(130).withEndAction {
+            settingsOverlay.visibility = View.GONE
+            isSettingsOpen = false
+            syncUi()
+        }.start()
+    }
+
+    private fun renderSettingsOverlayItems() {
+        if (!::settingsItemsContainer.isInitialized) return
+        settingsItemsContainer.removeAllViews()
+
+        val accent = ContextCompat.getColor(this, R.color.tb_accent)
+        val adStatus = if (store.adBlockEnabled) "ON · ${AdBlockEngine.blockedCount}" else "OFF"
         val popupStatus = if (store.popupBlockEnabled) "ON" else "OFF"
         val bgStatus = if (store.backgroundPlayEnabled) "ON" else "OFF"
         val desktopStatus = if (store.desktopMode) "ON" else "OFF"
         val lockStatus = if (store.appLockEnabled && store.hasAppLockPattern()) "ON" else "OFF"
         val lockedAppsCount = store.getLockedPackages().size
-        val extLockStatus = if (store.externalAppLockEnabled && lockedAppsCount > 0) {
-            "$lockedAppsCount ON"
-        } else if (lockedAppsCount > 0) {
-            "$lockedAppsCount paused"
-        } else {
-            "OFF"
+        val extLockStatus = when {
+            store.externalAppLockEnabled && lockedAppsCount > 0 -> "$lockedAppsCount ON"
+            lockedAppsCount > 0 -> "$lockedAppsCount paused"
+            else -> "OFF"
         }
 
-        val wpStatus = currentWallpaperLabel()
-
-        val options = arrayOf(
-            "Manage Spaces & Apps",
-            "Background Wallpaper: $wpStatus",
-            "New Tab",
-            "New Separate Account Tab",
-            "New Private Tab",
-            "Bookmarks",
-            "History",
-            "Ad & Tracker Shield: $adStatus",
-            "Pop-up Blocker: $popupStatus",
-            "Background Play: $bgStatus",
-            "Default Desktop Mode: $desktopStatus",
-            "App Lock (Pattern): $lockStatus",
-            "Lock Other Apps: $extLockStatus",
-            "Add Website Shortcut"
-        )
-        AlertDialog.Builder(this)
-            .setTitle("${getString(R.string.app_name)} Settings")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> showManageHomeDialog()
-                    1 -> showWallpaperPickerDialog()
-                    2 -> {
-                        tabManager.createTab(initialUrl = "", isIncognito = false, switchToTab = true, initialDesktopMode = store.desktopMode)
-                        persistOpenTabs()
-                        syncUi()
-                    }
-                    3 -> {
-                        val acctNum = store.nextAccountNumber()
-                        val label = "A$acctNum"
-                        val profileId = "acct_${System.currentTimeMillis()}"
-                        tabManager.createTab(
-                            initialUrl = "",
-                            isIncognito = false,
-                            switchToTab = true,
-                            profileId = profileId,
-                            profileLabel = label,
-                            initialDesktopMode = store.desktopMode
-                        )
-                        persistOpenTabs()
-                        syncUi()
-                        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                            Toast.makeText(this, "Separate account tab ($label) ready", Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(this, "Update Android System WebView to enable separate logins", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                    4 -> {
-                        tabManager.createTab(isIncognito = true, switchToTab = true, initialDesktopMode = store.desktopMode)
-                        syncUi()
-                    }
-                    5 -> showEntriesDialog("Bookmarks", store.getBookmarks(), isHistory = false)
-                    6 -> showEntriesDialog("History", store.getHistory(), isHistory = true)
-                    7 -> {
-                        store.adBlockEnabled = !store.adBlockEnabled
-                        Toast.makeText(this, "Ad Shield ${if (store.adBlockEnabled) "ON" else "OFF"} — reload page to apply", Toast.LENGTH_SHORT).show()
-                    }
-                    8 -> {
-                        store.popupBlockEnabled = !store.popupBlockEnabled
-                        Toast.makeText(this, "Pop-up Blocker ${if (store.popupBlockEnabled) "ON" else "OFF"}", Toast.LENGTH_SHORT).show()
-                    }
-                    9 -> {
-                        store.backgroundPlayEnabled = !store.backgroundPlayEnabled
-                        if (store.backgroundPlayEnabled) requestNotificationPermissionIfNeeded() else stopBackgroundService()
-                        Toast.makeText(this, "Background Play ${if (store.backgroundPlayEnabled) "ON" else "OFF"}", Toast.LENGTH_SHORT).show()
-                    }
-                    10 -> {
-                        store.desktopMode = !store.desktopMode
-                        Toast.makeText(
-                            this,
-                            "Default Desktop Mode ${if (store.desktopMode) "ON" else "OFF"} (for new tabs)",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    11 -> handleAppLockMenuAction()
-                    12 -> openExternalAppLockManager()
-                    13 -> showAddSiteDialog()
+        val items = listOf(
+            Triple("Manage Spaces & Apps", "Edit, rename, reorder & delete account rows", "") to {
+                closeSettingsOverlay()
+                showManageHomeDialog()
+            },
+            Triple("Background Wallpaper", "Built-in themes or upload photo from gallery", currentWallpaperLabel()) to {
+                showWallpaperPickerDialog()
+            },
+            Triple("New Tab", "Open a fresh browser tab", "") to {
+                closeSettingsOverlay()
+                tabManager.createTab(initialUrl = "", isIncognito = false, switchToTab = true, initialDesktopMode = store.desktopMode)
+                persistOpenTabs()
+                syncUi()
+            },
+            Triple("New Separate Account Tab", "Isolated login & cookie container", "Multi") to {
+                closeSettingsOverlay()
+                val acctNum = store.nextAccountNumber()
+                val label = "A$acctNum"
+                val profileId = "acct_${System.currentTimeMillis()}"
+                tabManager.createTab(
+                    initialUrl = "",
+                    isIncognito = false,
+                    switchToTab = true,
+                    profileId = profileId,
+                    profileLabel = label,
+                    initialDesktopMode = store.desktopMode
+                )
+                persistOpenTabs()
+                syncUi()
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                    Toast.makeText(this, "Separate account tab ($label) ready", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "Update Android System WebView to enable separate logins", Toast.LENGTH_LONG).show()
                 }
+            },
+            Triple("New Private Tab", "Not saved in history or after closing", "Private") to {
+                closeSettingsOverlay()
+                tabManager.createTab(isIncognito = true, switchToTab = true, initialDesktopMode = store.desktopMode)
+                syncUi()
+            },
+            Triple("Bookmarks", "${store.getBookmarks().size} saved websites", "") to {
+                closeSettingsOverlay()
+                showEntriesDialog("Bookmarks", store.getBookmarks(), isHistory = false)
+            },
+            Triple("History", "${store.getHistory().size} recent pages", "") to {
+                closeSettingsOverlay()
+                showEntriesDialog("History", store.getHistory(), isHistory = true)
+            },
+            Triple("Ad & Tracker Shield", "Enhanced YouTube + web ad blocking", adStatus) to {
+                store.adBlockEnabled = !store.adBlockEnabled
+                renderSettingsOverlayItems()
+                Toast.makeText(this, "Ad Shield ${if (store.adBlockEnabled) "ON" else "OFF"} — reload page to apply", Toast.LENGTH_SHORT).show()
+            },
+            Triple("Pop-up Blocker", "Stop unwanted redirects & pop-up windows", popupStatus) to {
+                store.popupBlockEnabled = !store.popupBlockEnabled
+                renderSettingsOverlayItems()
+                Toast.makeText(this, "Pop-up Blocker ${if (store.popupBlockEnabled) "ON" else "OFF"}", Toast.LENGTH_SHORT).show()
+            },
+            Triple("Background Play", "Keep videos & chats alive in background", bgStatus) to {
+                store.backgroundPlayEnabled = !store.backgroundPlayEnabled
+                if (store.backgroundPlayEnabled) requestNotificationPermissionIfNeeded() else stopBackgroundService()
+                renderSettingsOverlayItems()
+                Toast.makeText(this, "Background Play ${if (store.backgroundPlayEnabled) "ON" else "OFF"}", Toast.LENGTH_SHORT).show()
+            },
+            Triple("Default Desktop Mode", "Open new tabs in full desktop layout", desktopStatus) to {
+                store.desktopMode = !store.desktopMode
+                renderSettingsOverlayItems()
+                Toast.makeText(this, "Default Desktop Mode ${if (store.desktopMode) "ON" else "OFF"}", Toast.LENGTH_SHORT).show()
+            },
+            Triple("App Lock (Pattern)", "Protect TurboBrowser with 3×3 pattern", lockStatus) to {
+                closeSettingsOverlay()
+                handleAppLockMenuAction()
+            },
+            Triple("Lock Other Apps", "Smart lock timer for WhatsApp, Insta & more", extLockStatus) to {
+                closeSettingsOverlay()
+                openExternalAppLockManager()
+            },
+            Triple("Add Website Shortcut", "Pin any website to an Account row", "+") to {
+                closeSettingsOverlay()
+                showAddSiteDialog()
             }
-            .setNegativeButton("Close", null)
-            .show()
+        )
+
+        items.forEach { (meta, onClick) ->
+            val (title, subtitle, badge) = meta
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), dp(14), dp(14), dp(14))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(16).toFloat()
+                    setColor(if (hasActiveWallpaper) Color.parseColor("#600E1523") else Color.parseColor("#E6111827"))
+                    setStroke(dp(1), if (hasActiveWallpaper) Color.parseColor("#30FFFFFF") else Color.parseColor("#243045"))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(9) }
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { onClick() }
+            }
+
+            val textStack = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            textStack.addView(TextView(this).apply {
+                text = title
+                textSize = 14.5f
+                setTextColor(Color.WHITE)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            })
+            textStack.addView(TextView(this).apply {
+                text = subtitle
+                textSize = 11.5f
+                setTextColor(Color.parseColor("#CBD5E1"))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(2) }
+            })
+            card.addView(textStack)
+
+            if (badge.isNotBlank()) {
+                val isOn = badge.startsWith("ON")
+                val badgeColor = when {
+                    badge == "Private" -> Color.parseColor("#A78BFA")
+                    badge == "OFF" -> Color.parseColor("#94A3B8")
+                    isOn -> Color.parseColor("#34D399")
+                    else -> accent
+                }
+                card.addView(TextView(this).apply {
+                    text = badge
+                    textSize = 11.5f
+                    setTextColor(badgeColor)
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(999).toFloat()
+                        setColor(withAlpha(badgeColor, 34))
+                        setStroke(dp(1), withAlpha(badgeColor, 110))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { marginStart = dp(10) }
+                })
+            }
+
+            settingsItemsContainer.addView(card)
+        }
     }
 
     private fun currentWallpaperLabel(): String = when (store.wallpaperId) {
@@ -2898,6 +3052,14 @@ class MainActivity : AppCompatActivity() {
             cornerRadius = dp(24).toFloat()
             setColor(if (loaded) Color.parseColor("#701E293B") else Color.parseColor("#1E293B"))
             setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+        }
+        if (::settingsOverlay.isInitialized) {
+            settingsOverlay.setBackgroundColor(
+                if (loaded) Color.parseColor("#38050912") else Color.parseColor("#F5070A10")
+            )
+        }
+        if (isSettingsOpen) {
+            renderSettingsOverlayItems()
         }
     }
 

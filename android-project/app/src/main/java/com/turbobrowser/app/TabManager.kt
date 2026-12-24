@@ -27,7 +27,9 @@ data class BrowserTab(
     var isDesktopMode: Boolean = false,
     val webView: WebView,
     var previewBitmap: Bitmap? = null,
-    var faviconBitmap: Bitmap? = null
+    var faviconBitmap: Bitmap? = null,
+    var lastUsedAt: Long = System.currentTimeMillis(),
+    var isHibernated: Boolean = false
 )
 
 class TabManager(
@@ -102,8 +104,57 @@ class TabManager(
         val deferred = tab.pendingUrl
         if (deferred.isNotBlank() && deferred != "about:blank") {
             tab.pendingUrl = ""
+            tab.isHibernated = false
+            tab.lastUsedAt = System.currentTimeMillis()
             tab.webView.loadUrl(deferred)
         }
+    }
+
+    private fun isLivePriorityTab(tab: BrowserTab): Boolean {
+        val u = (tab.url.ifBlank { tab.pendingUrl }).lowercase()
+        return u.contains("whatsapp") ||
+            u.contains("mail.google") ||
+            u.contains("gmail") ||
+            u.contains("telegram") ||
+            u.contains("discord") ||
+            u.contains("slack") ||
+            u.contains("messages.google") ||
+            u.contains("outlook")
+    }
+
+    /**
+     * Keeps active, most recent, and chat/mail/OTP tabs warm in memory.
+     * When 50-100+ tabs are open, hibernates the oldest idle renderer pages cleanly
+     * while preserving their URL, title, favicon, and preview screenshot.
+     */
+    fun hibernateIdleTabsIfNeeded(maxWarmTabs: Int = 10) {
+        val warmCandidates = tabs.filterIndexed { idx, tab ->
+            idx != activeIndex &&
+                !tab.isIncognito &&
+                !tab.isHibernated &&
+                tab.pendingUrl.isBlank() &&
+                tab.url.isNotBlank() &&
+                tab.url != "about:blank" &&
+                !isLivePriorityTab(tab)
+        }
+        val currentWarmCount = tabs.count {
+            !it.isHibernated && it.pendingUrl.isBlank() && it.url.isNotBlank() && it.url != "about:blank"
+        }
+        val excess = currentWarmCount - maxWarmTabs
+        if (excess <= 0) return
+
+        warmCandidates
+            .sortedBy { it.lastUsedAt }
+            .take(excess)
+            .forEach { idle ->
+                idle.pendingUrl = idle.url
+                idle.isHibernated = true
+                try {
+                    idle.webView.stopLoading()
+                    idle.webView.loadUrl("about:blank")
+                } catch (_: Exception) {
+                }
+            }
     }
 
     fun exportPersistableTabs(): Pair<List<SavedTabState>, Int> {
@@ -162,8 +213,10 @@ class TabManager(
         }
         activeIndex = index
         val current = tabs[index]
+        current.lastUsedAt = System.currentTimeMillis()
         ensureLoaded(current)
         applyContainerVisibility()
+        hibernateIdleTabsIfNeeded()
     }
 
     fun applyContainerVisibility() {
