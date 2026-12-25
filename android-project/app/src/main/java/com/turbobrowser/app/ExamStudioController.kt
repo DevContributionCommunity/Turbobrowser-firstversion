@@ -27,8 +27,8 @@ import java.util.concurrent.Executors
 
 /**
  * Full-screen glass Exam Studio built-in app for Indian Government Exam forms.
- * - Photo tab: upload any image, set exact KB/MB + JPG/JPEG/PNG/WEBP + optional W×H px & Name/DOP strip.
- * - Sign tab: draw smooth live signature OR upload paper photo & auto-whiten background, exact KB/MB & format.
+ * - Photo tab: upload any image, set exact KB/MB (increase OR compress!), JPG/JPEG/PNG/WEBP, optional W×H px & Name/DOP strip.
+ * - Sign tab: draw smooth live signature OR upload paper photo & auto-whiten background, exact KB/MB (increase OR compress!) & format.
  * - Presets tab: 1-tap specs for SSC, UPSC, Railway RRB, IBPS/SBI, NEET/JEE, Police, PAN & Certificates.
  * 100% offline inside TurboBrowser — saves straight to Pictures/TurboExamStudio/.
  */
@@ -53,20 +53,24 @@ class ExamStudioController(
     private var uiBuilt = false
     private var activeTab: ExamTab = ExamTab.PHOTO
 
-    // Shared settings state
+    // Photo settings state — blank W×H by default so original resolution is NEVER secretly shrunk!
     private var selectedFormat: ExamImageFormat = ExamImageFormat.JPG
-    private var targetSizeValue: String = "50"
+    private var sizeMode: ExamSizeMode = ExamSizeMode.AUTO
+    private var targetSizeValue: String = "500"
     private var targetUnitIsMb: Boolean = false
-    private var targetWidthText: String = "200"
-    private var targetHeightText: String = "230"
+    private var targetWidthText: String = ""
+    private var targetHeightText: String = ""
     private var stampNameText: String = ""
     private var stampDateText: String = ""
-    private var activePresetTip: String = "Pick any photo or choose a govt exam preset"
+    private var activePresetTip: String = "Pick any photo to compress smaller OR increase up to 20 MB"
 
     // Photo state
     private var sourcePhotoBitmap: Bitmap? = null
+    private var sourcePhotoRawBytes: ByteArray? = null
+    private var sourcePhotoMime: String = ""
     private var sourcePhotoBytes: Long = 0L
     private var lastPhotoOutput: CompressedOutput? = null
+    private var lastPhotoPreviewBmp: Bitmap? = null
 
     // Signature state
     private var signModeDraw: Boolean = true
@@ -76,6 +80,7 @@ class ExamStudioController(
     private var sourceSignPhoto: Bitmap? = null
     private var autoWhitenSign: Boolean = true
     private var signFormat: ExamImageFormat = ExamImageFormat.JPG
+    private var signSizeMode: ExamSizeMode = ExamSizeMode.AUTO
     private var signTargetKb: String = "20"
     private var signWidthText: String = "140"
     private var signHeightText: String = "60"
@@ -90,7 +95,7 @@ class ExamStudioController(
     private lateinit var tabPresetsText: TextView
     private lateinit var contentContainer: LinearLayout
 
-    // Live input refs (read before switching/generating)
+    // Live input refs
     private var photoSizeInput: EditText? = null
     private var photoWInput: EditText? = null
     private var photoHInput: EditText? = null
@@ -143,10 +148,11 @@ class ExamStudioController(
         executor.execute {
             try {
                 val rawBytes = activity.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@execute
+                val mime = activity.contentResolver.getType(uri).orEmpty().lowercase()
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
                 var sample = 1
-                val maxDim = 2200
+                val maxDim = 4096
                 while ((bounds.outWidth / sample) > maxDim || (bounds.outHeight / sample) > maxDim) {
                     sample *= 2
                 }
@@ -161,15 +167,37 @@ class ExamStudioController(
                         activeTab = ExamTab.SIGN
                     } else {
                         sourcePhotoBitmap = bmp
+                        sourcePhotoRawBytes = if (rawBytes.size <= 25 * 1024 * 1024) rawBytes else null
+                        sourcePhotoMime = mime
                         sourcePhotoBytes = rawBytes.size.toLong()
                         lastPhotoOutput = null
+                        lastPhotoPreviewBmp = null
+                        // Pre-fill target size with current image size in MB/KB so user immediately controls up or down!
+                        if (rawBytes.size >= 1024 * 1024) {
+                            targetUnitIsMb = true
+                            val mb = rawBytes.size.toDouble() / (1024.0 * 1024.0)
+                            targetSizeValue = String.format("%.1f", mb)
+                        } else {
+                            targetUnitIsMb = false
+                            targetSizeValue = (rawBytes.size / 1024).coerceAtLeast(10).toString()
+                        }
+                        // Match format label if recognizable
+                        when {
+                            mime.contains("png") -> selectedFormat = ExamImageFormat.PNG
+                            mime.contains("webp") -> selectedFormat = ExamImageFormat.WEBP
+                            else -> selectedFormat = ExamImageFormat.JPG
+                        }
                         activeTab = ExamTab.PHOTO
                     }
                     if (isOpen) {
                         updateTabsUi()
                         renderContent()
                     }
-                    Toast.makeText(activity, "Image loaded (${bmp.width}×${bmp.height}px)", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        activity,
+                        "Loaded ${ExamStudioEngine.formatBytes(rawBytes.size.toLong())} (${bmp.width}×${bmp.height}px)",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             } catch (_: Exception) {
                 mainHandler.post {
@@ -208,7 +236,6 @@ class ExamStudioController(
             )
         }
 
-        // Top nav: Photo | Sign | Presets + Close
         val topNavRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -362,7 +389,6 @@ class ExamStudioController(
     }
 
     private fun renderPhotoTab() {
-        // Upload / Preview card
         val previewCard = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -379,16 +405,11 @@ class ExamStudioController(
             val out = lastPhotoOutput
             val img = ImageView(activity).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
-                if (out != null) {
-                    val bmp = BitmapFactory.decodeByteArray(out.bytes, 0, out.bytes.size)
-                    setImageBitmap(bmp)
-                } else {
-                    setImageBitmap(src)
-                }
+                setImageBitmap(lastPhotoPreviewBmp ?: src)
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = dp(12).toFloat()
-                    setColor(Color.parseColor("#FFFFFF"))
+                    setColor(Color.WHITE)
                 }
                 setPadding(dp(4), dp(4), dp(4), dp(4))
                 layoutParams = LinearLayout.LayoutParams(
@@ -398,7 +419,8 @@ class ExamStudioController(
             }
             previewCard.addView(img)
             val statText = if (out != null) {
-                "Original: ${ExamStudioEngine.formatBytes(sourcePhotoBytes)} (${src.width}×${src.height})\nFinal: ${ExamStudioEngine.formatBytes(out.bytes.size.toLong())} · ${out.width}×${out.height}px · ${out.format.label}"
+                val note = if (out.actionNote.isNotBlank()) " · ${out.actionNote}" else ""
+                "Original: ${ExamStudioEngine.formatBytes(sourcePhotoBytes)} (${src.width}×${src.height})\nFinal: ${ExamStudioEngine.formatBytes(out.bytes.size.toLong())} · ${out.width}×${out.height}px · ${out.format.label}$note"
             } else {
                 "Loaded: ${ExamStudioEngine.formatBytes(sourcePhotoBytes)} · ${src.width}×${src.height}px"
             }
@@ -418,7 +440,7 @@ class ExamStudioController(
                 layoutParams = LinearLayout.LayoutParams(dp(50), dp(50)).apply { bottomMargin = dp(8) }
             })
             previewCard.addView(TextView(activity).apply {
-                text = "Govt Exam Photo & Doc Compressor"
+                text = "Govt Exam Photo & Size Studio"
                 textSize = 15.5f
                 setTextColor(Color.WHITE)
                 setTypeface(typeface, Typeface.BOLD)
@@ -441,7 +463,7 @@ class ExamStudioController(
         })
         contentContainer.addView(previewCard)
 
-        // Format + Target KB/MB Card
+        // Config Card
         val configCard = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(14), dp(14), dp(14))
@@ -457,10 +479,20 @@ class ExamStudioController(
             captureInputs()
             selectedFormat = fmt
             lastPhotoOutput = null
+            lastPhotoPreviewBmp = null
             renderContent()
         })
 
-        configCard.addView(sectionLabel("Target Max File Size (KB / MB)"))
+        configCard.addView(sectionLabel("Size Mode (Increase OR Compress)"))
+        configCard.addView(buildModeStrip(sizeMode) { mode ->
+            captureInputs()
+            sizeMode = mode
+            lastPhotoOutput = null
+            lastPhotoPreviewBmp = null
+            renderContent()
+        })
+
+        configCard.addView(sectionLabel("Target File Size (KB / MB · max 50 MB)"))
         val sizeRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -469,19 +501,21 @@ class ExamStudioController(
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(8) }
         }
-        photoSizeInput = buildStyledEditText(targetSizeValue, "e.g. 50", numeric = true).apply {
+        photoSizeInput = buildStyledEditText(targetSizeValue, "e.g. 50 or 20", numeric = true).apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(8) }
         }
         val kbPill = buildToggleChip("KB", !targetUnitIsMb) {
             captureInputs()
             targetUnitIsMb = false
             lastPhotoOutput = null
+            lastPhotoPreviewBmp = null
             renderContent()
         }
         val mbPill = buildToggleChip("MB", targetUnitIsMb) {
             captureInputs()
             targetUnitIsMb = true
             lastPhotoOutput = null
+            lastPhotoPreviewBmp = null
             renderContent()
         }
         sizeRow.addView(photoSizeInput)
@@ -489,8 +523,8 @@ class ExamStudioController(
         sizeRow.addView(mbPill)
         configCard.addView(sizeRow)
 
-        // Quick KB / MB chips
-        val quickSizes = listOf("20 KB", "50 KB", "100 KB", "200 KB", "500 KB", "1 MB", "2 MB")
+        // Quick KB / MB chips including high MB sizes!
+        val quickSizes = listOf("20 KB", "50 KB", "100 KB", "200 KB", "500 KB", "1 MB", "2 MB", "5 MB", "10 MB", "20 MB")
         configCard.addView(buildChipScroll(quickSizes) { label ->
             captureInputs()
             if (label.endsWith("MB")) {
@@ -501,10 +535,38 @@ class ExamStudioController(
                 targetSizeValue = label.removeSuffix("KB").trim()
             }
             lastPhotoOutput = null
+            lastPhotoPreviewBmp = null
             renderContent()
         })
 
-        configCard.addView(sectionLabel("Dimensions px (optional · leave blank for original ratio)"))
+        val dimHeaderRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        dimHeaderRow.addView(sectionLabel("Dimensions px (blank = keep original size)").apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                topMargin = dp(4); bottomMargin = dp(6)
+            }
+        })
+        if (targetWidthText.isNotBlank() || targetHeightText.isNotBlank()) {
+            dimHeaderRow.addView(TextView(activity).apply {
+                text = "Original Ratio"
+                textSize = 11f
+                setTextColor(Color.parseColor("#6EE7B7"))
+                setTypeface(typeface, Typeface.BOLD)
+                setPadding(dp(8), dp(2), dp(2), dp(6))
+                setOnClickListener {
+                    captureInputs()
+                    targetWidthText = ""
+                    targetHeightText = ""
+                    lastPhotoOutput = null
+                    lastPhotoPreviewBmp = null
+                    renderContent()
+                }
+            })
+        }
+        configCard.addView(dimHeaderRow)
+
         val dimRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -512,10 +574,10 @@ class ExamStudioController(
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(10) }
         }
-        photoWInput = buildStyledEditText(targetWidthText, "Width (200)", numeric = true).apply {
+        photoWInput = buildStyledEditText(targetWidthText, "Width (original)", numeric = true).apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(8) }
         }
-        photoHInput = buildStyledEditText(targetHeightText, "Height (230)", numeric = true).apply {
+        photoHInput = buildStyledEditText(targetHeightText, "Height (original)", numeric = true).apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f)
         }
         dimRow.addView(photoWInput)
@@ -541,29 +603,28 @@ class ExamStudioController(
         configCard.addView(stampRow)
         contentContainer.addView(configCard)
 
-        // Compress + Save Actions
-        val btnRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
+        val previewLabel = when (sizeMode) {
+            ExamSizeMode.INCREASE -> "Increase & Preview"
+            ExamSizeMode.COMPRESS -> "Compress & Preview"
+            ExamSizeMode.AUTO -> "Process & Preview"
         }
-        val previewBtn = buildActionButton("Compress & Preview", Color.parseColor("#0EA5E9"), false) {
+        val btnRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        btnRow.addView(buildActionButton(previewLabel, Color.parseColor("#0EA5E9"), false) {
             processPhoto(saveAfter = false)
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(8)
             }
-        }
-        val saveBtn = buildActionButton("Save to Gallery", accentColor, false) {
+        })
+        btnRow.addView(buildActionButton("Save to Gallery", accentColor, false) {
             processPhoto(saveAfter = true)
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        btnRow.addView(previewBtn)
-        btnRow.addView(saveBtn)
+        })
         contentContainer.addView(btnRow)
     }
 
     private fun renderSignTab() {
-        // Mode switcher: Draw Live | Upload Paper Photo
         val modeRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -571,7 +632,7 @@ class ExamStudioController(
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(10) }
         }
-        val drawChip = buildActionButton("Draw Signature", if (signModeDraw) accentColor else Color.parseColor("#33FFFFFF"), !signModeDraw) {
+        modeRow.addView(buildActionButton("Draw Signature", if (signModeDraw) accentColor else Color.parseColor("#33FFFFFF"), !signModeDraw) {
             captureInputs()
             signModeDraw = true
             renderContent()
@@ -579,16 +640,14 @@ class ExamStudioController(
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(8)
             }
-        }
-        val uploadChip = buildActionButton("Upload Paper Photo", if (!signModeDraw) accentColor else Color.parseColor("#33FFFFFF"), signModeDraw) {
+        })
+        modeRow.addView(buildActionButton("Upload Paper Photo", if (!signModeDraw) accentColor else Color.parseColor("#33FFFFFF"), signModeDraw) {
             captureInputs()
             signModeDraw = false
             renderContent()
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        modeRow.addView(drawChip)
-        modeRow.addView(uploadChip)
+        })
         contentContainer.addView(modeRow)
 
         val padCard = LinearLayout(activity).apply {
@@ -623,7 +682,6 @@ class ExamStudioController(
             signPadView = pad
             padCard.addView(padWrap)
 
-            // Ink + Stroke + Undo/Clear
             val toolsRow = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -714,9 +772,7 @@ class ExamStudioController(
                 })
             }
 
-            val uploadRow = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-            }
+            val uploadRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
             uploadRow.addView(buildActionButton(if (sp != null) "Change Photo" else "Pick Signature Photo", Color.parseColor("#33FFFFFF"), true) {
                 captureInputs()
                 onPickImage(PURPOSE_SIGN)
@@ -734,7 +790,6 @@ class ExamStudioController(
         }
         contentContainer.addView(padCard)
 
-        // Sign Export Settings Card
         val cfg = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(14), dp(14), dp(14))
@@ -751,10 +806,15 @@ class ExamStudioController(
             renderContent()
         })
 
-        cfg.addView(sectionLabel("Max Size (KB) & Dimensions (px)"))
-        val row = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
+        cfg.addView(sectionLabel("Size Mode"))
+        cfg.addView(buildModeStrip(signSizeMode) { mode ->
+            captureInputs()
+            signSizeMode = mode
+            renderContent()
+        })
+
+        cfg.addView(sectionLabel("Target Size (KB) & Dimensions (px)"))
+        val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
         signSizeInput = buildStyledEditText(signTargetKb, "KB (20)", numeric = true).apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(6) }
         }
@@ -769,7 +829,7 @@ class ExamStudioController(
         row.addView(signHInput)
         cfg.addView(row)
 
-        val quickSign = listOf("10 KB · 140×60", "20 KB · 140×60", "30 KB · 200×80", "50 KB · 350×150")
+        val quickSign = listOf("15 KB · 140×60", "20 KB · 140×60", "40 KB · 200×80", "50 KB · 350×150")
         cfg.addView(LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
@@ -779,9 +839,9 @@ class ExamStudioController(
             addView(buildChipScroll(quickSign) { pick ->
                 captureInputs()
                 when {
-                    pick.startsWith("10") -> { signTargetKb = "10"; signWidthText = "140"; signHeightText = "60" }
+                    pick.startsWith("15") -> { signTargetKb = "15"; signWidthText = "140"; signHeightText = "60" }
                     pick.startsWith("20") -> { signTargetKb = "20"; signWidthText = "140"; signHeightText = "60" }
-                    pick.startsWith("30") -> { signTargetKb = "30"; signWidthText = "200"; signHeightText = "80" }
+                    pick.startsWith("40") -> { signTargetKb = "40"; signWidthText = "200"; signHeightText = "80" }
                     else -> { signTargetKb = "50"; signWidthText = "350"; signHeightText = "150" }
                 }
                 renderContent()
@@ -790,8 +850,9 @@ class ExamStudioController(
         contentContainer.addView(cfg)
 
         lastSignOutput?.let { out ->
+            val note = if (out.actionNote.isNotBlank()) " · ${out.actionNote}" else ""
             contentContainer.addView(TextView(activity).apply {
-                text = "Last Saved: ${out.savedFileName ?: "signature"} · ${ExamStudioEngine.formatBytes(out.bytes.size.toLong())} · ${out.width}×${out.height}px ${out.format.label}"
+                text = "Last Saved: ${out.savedFileName ?: "signature"} · ${ExamStudioEngine.formatBytes(out.bytes.size.toLong())} · ${out.width}×${out.height}px ${out.format.label}$note"
                 textSize = 11.5f
                 gravity = Gravity.CENTER
                 setTextColor(Color.parseColor("#6EE7B7"))
@@ -878,25 +939,30 @@ class ExamStudioController(
     }
 
     private fun applyPreset(preset: ExamPreset) {
+        // Choose a safe sweet-spot inside [minKb, maxKb] so Auto Fit meets BOTH min and max KB rules!
+        val safeTargetKb = ((preset.minKb + preset.maxKb) / 2).coerceIn(preset.minKb, preset.maxKb)
         if (preset.category == "Sign") {
             signFormat = preset.format
-            signTargetKb = preset.maxKb.toString()
+            signSizeMode = ExamSizeMode.AUTO
+            signTargetKb = safeTargetKb.toString()
             signWidthText = preset.widthPx.toString()
             signHeightText = preset.heightPx.toString()
             activeTab = ExamTab.SIGN
         } else {
             selectedFormat = preset.format
+            sizeMode = ExamSizeMode.AUTO
             targetUnitIsMb = false
-            targetSizeValue = preset.maxKb.toString()
+            targetSizeValue = safeTargetKb.toString()
             targetWidthText = if (preset.widthPx > 0) preset.widthPx.toString() else ""
             targetHeightText = if (preset.heightPx > 0) preset.heightPx.toString() else ""
             activePresetTip = "${preset.title} (${preset.minKb}–${preset.maxKb} KB · ${preset.format.label})"
             lastPhotoOutput = null
+            lastPhotoPreviewBmp = null
             activeTab = ExamTab.PHOTO
         }
         updateTabsUi()
         renderContent()
-        Toast.makeText(activity, "${preset.title} preset applied", Toast.LENGTH_SHORT).show()
+        Toast.makeText(activity, "${preset.title} preset applied (Target: $safeTargetKb KB)", Toast.LENGTH_SHORT).show()
     }
 
     private fun processPhoto(saveAfter: Boolean) {
@@ -907,20 +973,32 @@ class ExamStudioController(
             return
         }
         hideKeyboard()
-        val sizeVal = targetSizeValue.toDoubleOrNull()?.coerceAtLeast(1.0) ?: 50.0
-        val targetBytes = if (targetUnitIsMb) {
+        val sizeVal = targetSizeValue.toDoubleOrNull()?.coerceAtLeast(1.0) ?: 500.0
+        val rawTargetBytes = if (targetUnitIsMb) {
             (sizeVal * 1024.0 * 1024.0).toLong()
         } else {
             (sizeVal * 1024.0).toLong()
         }
+        if (rawTargetBytes > ExamStudioEngine.MAX_TARGET_BYTES) {
+            Toast.makeText(activity, "Max supported size is 50 MB on phone memory", Toast.LENGTH_SHORT).show()
+        }
+        val targetBytes = rawTargetBytes.coerceAtMost(ExamStudioEngine.MAX_TARGET_BYTES)
         val reqW = targetWidthText.toIntOrNull()?.coerceAtLeast(0) ?: 0
         val reqH = targetHeightText.toIntOrNull()?.coerceAtLeast(0) ?: 0
         val fmt = selectedFormat
+        val mode = sizeMode
         val nameTxt = stampNameText
         val dateTxt = stampDateText
+        val hasStamp = nameTxt.isNotBlank() || dateTxt.isNotBlank()
+        val origBytes = if (!hasStamp) sourcePhotoRawBytes else null
+        val origMatches = when (fmt) {
+            ExamImageFormat.JPG, ExamImageFormat.JPEG -> sourcePhotoMime.contains("jpeg") || sourcePhotoMime.contains("jpg")
+            ExamImageFormat.PNG -> sourcePhotoMime.contains("png")
+            ExamImageFormat.WEBP -> sourcePhotoMime.contains("webp")
+        }
 
         executor.execute {
-            val stamped = if (nameTxt.isNotBlank() || dateTxt.isNotBlank()) {
+            val stamped = if (hasStamp) {
                 ExamStudioEngine.addNameAndDateStrip(src, nameTxt, dateTxt)
             } else src
 
@@ -930,8 +1008,23 @@ class ExamStudioController(
                 format = fmt,
                 exactW = reqW,
                 exactH = reqH,
-                cropCenterForPhoto = reqW > 0 && reqH > 0
+                cropCenterForPhoto = reqW > 0 && reqH > 0,
+                mode = mode,
+                originalBytes = origBytes,
+                originalMatchesFormat = origMatches
             )
+
+            // Safe preview bitmap decode so even a 20 MB image never crashes or lags the UI thread!
+            val previewBmp = try {
+                val bOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(result.bytes, 0, result.bytes.size, bOpts)
+                var sample = 1
+                while ((bOpts.outWidth / sample) > 1200 || (bOpts.outHeight / sample) > 1200) sample *= 2
+                BitmapFactory.decodeByteArray(result.bytes, 0, result.bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+            } catch (_: Exception) {
+                src
+            }
+
             val savedName = if (saveAfter) {
                 ExamStudioEngine.saveToGallery(activity, "ExamPhoto", result)
             } else null
@@ -952,13 +1045,14 @@ class ExamStudioController(
 
             mainHandler.post {
                 lastPhotoOutput = result.copy(savedFileName = savedName)
+                lastPhotoPreviewBmp = previewBmp
                 if (isOpen && activeTab == ExamTab.PHOTO) renderContent()
                 val msg = if (saveAfter && savedName != null) {
-                    "Saved to Gallery: $savedName (${ExamStudioEngine.formatBytes(result.bytes.size.toLong())})"
+                    "Saved: $savedName (${ExamStudioEngine.formatBytes(result.bytes.size.toLong())} · ${result.actionNote})"
                 } else if (saveAfter) {
                     "Could not save file — check permissions"
                 } else {
-                    "Ready: ${ExamStudioEngine.formatBytes(result.bytes.size.toLong())} · ${result.width}×${result.height}px"
+                    "Ready: ${ExamStudioEngine.formatBytes(result.bytes.size.toLong())} · ${result.actionNote}"
                 }
                 Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
             }
@@ -985,6 +1079,7 @@ class ExamStudioController(
         val reqW = signWidthText.toIntOrNull()?.coerceAtLeast(0) ?: 140
         val reqH = signHeightText.toIntOrNull()?.coerceAtLeast(0) ?: 60
         val fmt = signFormat
+        val mode = signSizeMode
 
         executor.execute {
             val result = ExamStudioEngine.compressToTargetBytes(
@@ -993,7 +1088,8 @@ class ExamStudioController(
                 format = fmt,
                 exactW = reqW,
                 exactH = reqH,
-                cropCenterForPhoto = false
+                cropCenterForPhoto = false,
+                mode = mode
             )
             val savedName = ExamStudioEngine.saveToGallery(activity, "ExamSign", result)
             if (savedName != null) {
@@ -1059,6 +1155,42 @@ class ExamStudioController(
                         if (idx < ExamImageFormat.values().lastIndex) marginEnd = dp(6)
                     }
                     setOnClickListener { onSelect(fmt) }
+                })
+            }
+        }
+    }
+
+    private fun buildModeStrip(selected: ExamSizeMode, onSelect: (ExamSizeMode) -> Unit): LinearLayout {
+        return LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+            ExamSizeMode.values().forEachIndexed { idx, mode ->
+                val isSel = mode == selected
+                val selColor = when (mode) {
+                    ExamSizeMode.INCREASE -> Color.parseColor("#8B5CF6")
+                    ExamSizeMode.COMPRESS -> Color.parseColor("#0EA5E9")
+                    ExamSizeMode.AUTO -> accentColor
+                }
+                addView(TextView(activity).apply {
+                    text = mode.label
+                    textSize = 11.5f
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.WHITE)
+                    setTypeface(typeface, Typeface.BOLD)
+                    setPadding(dp(6), dp(8), dp(6), dp(8))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(10).toFloat()
+                        setColor(if (isSel) selColor else Color.parseColor("#33FFFFFF"))
+                        setStroke(dp(1), if (isSel) selColor else Color.parseColor("#33FFFFFF"))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (idx < ExamSizeMode.values().lastIndex) marginEnd = dp(6)
+                    }
+                    setOnClickListener { onSelect(mode) }
                 })
             }
         }
