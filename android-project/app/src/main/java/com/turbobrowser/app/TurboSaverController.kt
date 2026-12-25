@@ -9,6 +9,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
@@ -34,12 +35,13 @@ import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Full-screen glass Turbo Saver built-in app overlay.
- * Combines multi-client HTTP extraction (YouTube InnerTube ANDROID_VR/IOS/TV + Piped/Invidious + Instagram Embed)
- * with a silent on-device headless Chromium media sniffer (reusing TurboBrowser cookies!)
- * so users get real full MP4 videos & full M4A/WEBM audio straight to Downloads/TurboSaver/.
+ * - Multi-client extraction (YouTube InnerTube ANDROID_VR/IOS/TV + Piped/Invidious + Instagram Embed + headless Chromium sniffer).
+ * - Built-in chunked HTTP Range downloader + lossless Android MediaMuxer HD Video+Audio merger!
+ * - Live in-app progress bar, real error messages, and direct Scoped Storage save to Downloads/TurboSaver/.
  */
 class TurboSaverController(
     private val activity: Activity,
@@ -61,6 +63,18 @@ class TurboSaverController(
     private var isResolving = false
     private var statusMessage = "Finding full HD video & audio stream..."
     private var currentResult: SaverResolveResult? = null
+
+    // Live in-app download state
+    private var activeDownloadProgress: SaverDownloadProgress? = null
+    private var activeDownloadCancel: AtomicBoolean? = null
+    private var lastDownloadError: String? = null
+    private var lastCompletedItem: Triple<String, String, String>? = null // (fileName, savedUri, mimeType)
+
+    // Live progress card views (updated smoothly without rebuilding the whole screen)
+    private var progressCardView: LinearLayout? = null
+    private var progressStageText: TextView? = null
+    private var progressBarView: ProgressBar? = null
+    private var progressBytesText: TextView? = null
 
     // Headless sniffer state
     private var sniffWebView: WebView? = null
@@ -137,7 +151,6 @@ class TurboSaverController(
             )
         }
 
-        // Top nav: Save | Saved (count) + Close
         val topNavRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -271,11 +284,127 @@ class TurboSaverController(
     }
 
     private fun renderContent() {
+        progressCardView = null
+        progressStageText = null
+        progressBarView = null
+        progressBytesText = null
         contentContainer.removeAllViews()
+
+        // Always show live download progress banner at top if a download is running
+        activeDownloadProgress?.let { prog ->
+            contentContainer.addView(buildProgressCard(prog))
+        }
+
         if (activeTab == SaverTab.SAVE) {
             renderSaveTab()
         } else {
             renderDownloadsTab()
+        }
+    }
+
+    private fun buildProgressCard(prog: SaverDownloadProgress): LinearLayout {
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = glassCardBg(Color.parseColor("#880EA5E9"))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) }
+        }
+        val topRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleCol.addView(TextView(activity).apply {
+            text = prog.title
+            textSize = 12.5f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        val stageTv = TextView(activity).apply {
+            text = prog.stage
+            textSize = 11f
+            setTextColor(Color.parseColor("#7DD3FC"))
+        }
+        titleCol.addView(stageTv)
+
+        val cancelBtn = TextView(activity).apply {
+            text = "Cancel"
+            textSize = 11f
+            setTextColor(Color.parseColor("#FCA5A5"))
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(999).toFloat()
+                setColor(Color.parseColor("#33EF4444"))
+            }
+            setOnClickListener {
+                activeDownloadCancel?.set(true)
+            }
+        }
+        topRow.addView(titleCol)
+        topRow.addView(cancelBtn)
+        card.addView(topRow)
+
+        val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            isIndeterminate = prog.percent < 0
+            if (prog.percent >= 0) progress = prog.percent
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(8)
+            ).apply { topMargin = dp(8); bottomMargin = dp(4) }
+        }
+        card.addView(bar)
+
+        val bytesTv = TextView(activity).apply {
+            text = formatProgressLine(prog)
+            textSize = 10.5f
+            setTextColor(Color.parseColor("#CBD5E1"))
+        }
+        card.addView(bytesTv)
+
+        progressCardView = card
+        progressStageText = stageTv
+        progressBarView = bar
+        progressBytesText = bytesTv
+        return card
+    }
+
+    private fun updateLiveProgressCard(prog: SaverDownloadProgress) {
+        if (!isOpen) return
+        if (progressCardView == null) {
+            renderContent()
+            return
+        }
+        progressStageText?.text = prog.stage
+        progressBarView?.apply {
+            if (prog.percent < 0) {
+                isIndeterminate = true
+            } else {
+                isIndeterminate = false
+                progress = prog.percent
+            }
+        }
+        progressBytesText?.text = formatProgressLine(prog)
+    }
+
+    private fun formatProgressLine(prog: SaverDownloadProgress): String {
+        val dl = TurboSaverEngine.approxSizeLabel(prog.downloadedBytes).removePrefix(" · ")
+        val tot = TurboSaverEngine.approxSizeLabel(prog.totalBytes).removePrefix(" · ")
+        val pctStr = if (prog.percent >= 0) "${prog.percent}%" else "..."
+        return when {
+            dl.isNotBlank() && tot.isNotBlank() -> "$pctStr · $dl / $tot"
+            dl.isNotBlank() -> "$pctStr · $dl"
+            else -> pctStr
         }
     }
 
@@ -306,7 +435,7 @@ class TurboSaverController(
             setTypeface(typeface, Typeface.BOLD)
         })
         heroCol.addView(TextView(activity).apply {
-            text = "Direct full video (MP4) & audio (M4A) downloader · YouTube, Reels, X & more"
+            text = "Direct HD Video (MP4 + Audio) & Full Audio (M4A) · Built-in fast engine"
             textSize = 11.5f
             setTextColor(Color.parseColor("#CBD5E1"))
         })
@@ -363,7 +492,7 @@ class TurboSaverController(
         inputRow.addView(urlInput)
 
         if (prevText.isNotBlank()) {
-            val clr = TextView(activity).apply {
+            inputRow.addView(TextView(activity).apply {
                 text = "✕"
                 textSize = 14f
                 setTextColor(Color.parseColor("#CBD5E1"))
@@ -371,12 +500,13 @@ class TurboSaverController(
                 setOnClickListener {
                     cancelSniffer()
                     isResolving = false
+                    lastDownloadError = null
+                    lastCompletedItem = null
                     urlInput.setText("")
                     currentResult = null
                     renderContent()
                 }
-            }
-            inputRow.addView(clr)
+            })
         }
         inputCard.addView(inputRow)
 
@@ -388,7 +518,7 @@ class TurboSaverController(
             ).apply { topMargin = dp(10) }
         }
 
-        val pasteBtn = TextView(activity).apply {
+        btnRow.addView(TextView(activity).apply {
             text = "Paste & Fetch"
             textSize = 13f
             gravity = Gravity.CENTER
@@ -414,9 +544,9 @@ class TurboSaverController(
                     triggerResolve(clip)
                 }
             }
-        }
+        })
 
-        val fetchBtn = TextView(activity).apply {
+        btnRow.addView(TextView(activity).apply {
             text = if (isResolving) "Fetching..." else "Fetch Video"
             textSize = 13f
             gravity = Gravity.CENTER
@@ -430,12 +560,75 @@ class TurboSaverController(
             }
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener { triggerResolve(urlInput.text.toString()) }
-        }
+        })
 
-        btnRow.addView(pasteBtn)
-        btnRow.addView(fetchBtn)
         inputCard.addView(btnRow)
         contentContainer.addView(inputCard)
+
+        // Show last download success card with 1-tap Play / Open button
+        lastCompletedItem?.let { (fileName, savedUri, mime) ->
+            val okCard = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(11), dp(12), dp(11))
+                background = glassCardBg(Color.parseColor("#8810B981"))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(12) }
+            }
+            val okCol = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            okCol.addView(TextView(activity).apply {
+                text = "Saved to Downloads/TurboSaver/"
+                textSize = 11.5f
+                setTextColor(Color.parseColor("#6EE7B7"))
+                setTypeface(typeface, Typeface.BOLD)
+            })
+            okCol.addView(TextView(activity).apply {
+                text = fileName
+                textSize = 12f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(Color.WHITE)
+            })
+            okCard.addView(okCol)
+            okCard.addView(TextView(activity).apply {
+                text = "Play"
+                textSize = 12f
+                setTextColor(Color.WHITE)
+                setTypeface(typeface, Typeface.BOLD)
+                setPadding(dp(14), dp(7), dp(14), dp(7))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(10).toFloat()
+                    setColor(Color.parseColor("#10B981"))
+                }
+                setOnClickListener { openSavedFile(savedUri, mime) }
+            })
+            contentContainer.addView(okCard)
+        }
+
+        // Show exact last download error message if any
+        lastDownloadError?.let { err ->
+            val errCard = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(11), dp(14), dp(11))
+                background = glassCardBg(Color.parseColor("#88EF4444"))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(12) }
+            }
+            errCard.addView(TextView(activity).apply {
+                text = "Download Error: $err"
+                textSize = 12f
+                setTextColor(Color.parseColor("#FCA5A5"))
+            })
+            contentContainer.addView(errCard)
+        }
 
         // Loading Indicator
         if (isResolving) {
@@ -463,7 +656,7 @@ class TurboSaverController(
                 setTypeface(typeface, Typeface.BOLD)
             })
             txtCol.addView(TextView(activity).apply {
-                text = "Extracting direct full MP4 / M4A download links"
+                text = "Finding direct full MP4 + Audio / M4A streams"
                 textSize = 11f
                 setTextColor(Color.parseColor("#CBD5E1"))
             })
@@ -472,7 +665,6 @@ class TurboSaverController(
             return
         }
 
-        // Result Card
         val res = currentResult
         if (res != null) {
             renderResultCard(res)
@@ -493,7 +685,7 @@ class TurboSaverController(
                 ).apply { bottomMargin = dp(8) }
             })
             infoCard.addView(TextView(activity).apply {
-                text = "• YouTube Full Video (MP4 + Audio) & Audio Only (M4A/WEBM)\n• Instagram Reels, Videos & HD Photos (public + logged-in)\n• X / Twitter, Facebook, Pinterest, TikTok & Reddit Videos\n• Direct MP4, MP3, M4A, JPG, PNG & PDF links\n\nAll files save directly to Downloads/TurboSaver/"
+                text = "• YouTube Full HD Video (MP4 merged with Audio!) & Full Audio (M4A)\n• Instagram Reels, Videos & HD Photos\n• X / Twitter, Facebook, Pinterest, TikTok & Reddit\n• Direct MP4, MP3, M4A, JPG, PNG & PDF links\n\nLive progress bar · Saves straight to Downloads/TurboSaver/"
                 textSize = 12f
                 setLineSpacing(dp(3).toFloat(), 1f)
                 setTextColor(Color.parseColor("#CBD5E1"))
@@ -569,7 +761,6 @@ class TurboSaverController(
         header.addView(meta)
         card.addView(header)
 
-        // Sort: Full video first, Audio second, Thumbnail last
         val sortedOptions = res.options.sortedBy { opt ->
             when {
                 !opt.isAudio && !opt.isThumbnail -> 0
@@ -584,7 +775,7 @@ class TurboSaverController(
                 opt.isAudio -> Color.parseColor("#8B5CF6")
                 else -> accentColor
             }
-            val dlBtn = TextView(activity).apply {
+            card.addView(TextView(activity).apply {
                 text = "⬇  ${opt.label}"
                 textSize = if (opt.isThumbnail) 12f else 13f
                 gravity = Gravity.CENTER
@@ -602,27 +793,9 @@ class TurboSaverController(
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { bottomMargin = dp(8) }
                 setOnClickListener {
-                    val savedName = TurboSaverEngine.enqueueDownload(activity, res.title, res.platform, opt)
-                    if (savedName != null) {
-                        store.addSavedDownload(
-                            SavedDownloadItem(
-                                id = "dl_${System.currentTimeMillis()}",
-                                title = res.title,
-                                platform = res.platform,
-                                fileName = savedName,
-                                sourceUrl = res.sourceUrl,
-                                sizeLabel = opt.extension.uppercase(),
-                                timestamp = System.currentTimeMillis()
-                            )
-                        )
-                        updateTabsUi()
-                        Toast.makeText(activity, "Downloading full file: Downloads/TurboSaver/$savedName", Toast.LENGTH_LONG).show()
-                    } else {
-                        Toast.makeText(activity, "Download failed — check storage/network permission", Toast.LENGTH_SHORT).show()
-                    }
+                    startInAppDownload(res.title, res.platform, opt)
                 }
-            }
-            card.addView(dlBtn)
+            })
         }
 
         if (!res.fallbackMessage.isNullOrBlank()) {
@@ -634,7 +807,6 @@ class TurboSaverController(
             })
         }
 
-        // Only show subtle Retry / Login button if NO full video/audio stream was extracted
         if (mediaCount == 0 && res.sourceUrl.startsWith("http")) {
             val actionRow = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -690,9 +862,76 @@ class TurboSaverController(
         contentContainer.addView(card)
     }
 
+    private fun startInAppDownload(title: String, platform: String, opt: SaverMediaOption) {
+        if (activeDownloadProgress != null) {
+            Toast.makeText(activity, "Wait for current download or tap Cancel first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        lastDownloadError = null
+        lastCompletedItem = null
+        val cancelFlag = AtomicBoolean(false)
+        activeDownloadCancel = cancelFlag
+        activeDownloadProgress = SaverDownloadProgress(title, "Starting download...", 0, 0L, opt.expectedBytes)
+        renderContent()
+
+        TurboSaverEngine.downloadOptionInApp(
+            context = activity,
+            title = title,
+            platform = platform,
+            option = opt,
+            cancelFlag = cancelFlag,
+            onProgress = { prog ->
+                activeDownloadProgress = prog
+                updateLiveProgressCard(prog)
+            },
+            onComplete = { result ->
+                activeDownloadProgress = null
+                activeDownloadCancel = null
+                if (result.success) {
+                    val sizeStr = TurboSaverEngine.approxSizeLabel(result.sizeBytes).removePrefix(" · ").ifBlank { opt.extension.uppercase() }
+                    store.addSavedDownload(
+                        SavedDownloadItem(
+                            id = "dl_${System.currentTimeMillis()}",
+                            title = title,
+                            platform = platform,
+                            fileName = result.fileName,
+                            sourceUrl = result.savedUri,
+                            sizeLabel = sizeStr,
+                            timestamp = System.currentTimeMillis()
+                        )
+                    )
+                    lastCompletedItem = Triple(result.fileName, result.savedUri, opt.mimeType)
+                    updateTabsUi()
+                    Toast.makeText(activity, "Saved: ${result.fileName} ($sizeStr)", Toast.LENGTH_LONG).show()
+                } else {
+                    lastDownloadError = result.errorMessage.ifBlank { "Download failed." }
+                    Toast.makeText(activity, lastDownloadError, Toast.LENGTH_LONG).show()
+                }
+                if (isOpen) renderContent()
+            }
+        )
+    }
+
+    private fun openSavedFile(uriStr: String, mime: String) {
+        try {
+            val uri = Uri.parse(uriStr)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mime.ifBlank { "*/*" })
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            activity.startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                activity.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+            } catch (_: Exception) {
+                Toast.makeText(activity, "Open Files → Downloads → TurboSaver", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     private fun renderDownloadsTab() {
         val list = store.getSavedDownloads()
-        val openFolderBtn = TextView(activity).apply {
+        contentContainer.addView(TextView(activity).apply {
             text = "Open Phone Downloads Folder"
             textSize = 13f
             gravity = Gravity.CENTER
@@ -715,8 +954,7 @@ class TurboSaverController(
                     Toast.makeText(activity, "Open Files app → Downloads → TurboSaver", Toast.LENGTH_SHORT).show()
                 }
             }
-        }
-        contentContainer.addView(openFolderBtn)
+        })
 
         if (list.isEmpty()) {
             contentContainer.addView(TextView(activity).apply {
@@ -739,6 +977,28 @@ class TurboSaverController(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { bottomMargin = dp(8) }
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    if (item.sourceUrl.startsWith("content://") || item.sourceUrl.startsWith("file://")) {
+                        val mime = when {
+                            item.fileName.endsWith(".mp4", true) -> "video/mp4"
+                            item.fileName.endsWith(".webm", true) -> "video/webm"
+                            item.fileName.endsWith(".m4a", true) -> "audio/mp4"
+                            item.fileName.endsWith(".mp3", true) -> "audio/mpeg"
+                            item.fileName.endsWith(".jpg", true) || item.fileName.endsWith(".jpeg", true) -> "image/jpeg"
+                            item.fileName.endsWith(".png", true) -> "image/png"
+                            else -> "*/*"
+                        }
+                        openSavedFile(item.sourceUrl, mime)
+                    } else {
+                        try {
+                            activity.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+                        } catch (_: Exception) {
+                            Toast.makeText(activity, "Files → Downloads → TurboSaver", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
             }
             val meta = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -790,6 +1050,8 @@ class TurboSaverController(
         }
         hideKeyboard()
         cancelSniffer()
+        lastDownloadError = null
+        lastCompletedItem = null
         val token = ++activeResolveToken
         isResolving = true
         statusMessage = "Analyzing link & extracting full video/audio..."
@@ -804,7 +1066,6 @@ class TurboSaverController(
                 currentResult = result
                 if (isOpen && activeTab == SaverTab.SAVE) renderContent()
             } else {
-                // Automatically launch silent on-device Chromium stream sniffer — NO manual browser opening!
                 statusMessage = "Loading ${result.platform} stream directly..."
                 if (isOpen && activeTab == SaverTab.SAVE) renderContent()
                 startHeadlessSniffer(result, token, forceMainPageFirst = false)
@@ -812,10 +1073,6 @@ class TurboSaverController(
         }
     }
 
-    /**
-     * Invisible 1×1 Chromium WebView that shares TurboBrowser's cookies, executes page JS muted,
-     * and intercepts real signed MP4 / M4A / googlevideo / cdninstagram video URLs automatically.
-     */
     @SuppressLint("SetJavaScriptEnabled")
     private fun startHeadlessSniffer(
         baseResult: SaverResolveResult,
@@ -899,7 +1156,8 @@ class TurboSaverController(
                                 url = vUrl,
                                 extension = if (isWebm) "webm" else "mp4",
                                 mimeType = if (isWebm) "video/webm" else "video/mp4",
-                                headers = capturedHeaders.toMap()
+                                headers = capturedHeaders.toMap(),
+                                allowCookieFallback = !isYouTube
                             )
                         )
                     }
@@ -915,18 +1173,17 @@ class TurboSaverController(
                                 extension = if (isWebm) "webm" else "m4a",
                                 mimeType = if (isWebm) "audio/webm" else "audio/mp4",
                                 isAudio = true,
-                                headers = capturedHeaders.toMap()
+                                headers = capturedHeaders.toMap(),
+                                allowCookieFallback = !isYouTube
                             )
                         )
                     }
                 }
 
-                // Keep any real non-thumbnail options discovered earlier
                 baseResult.options.filter { !it.isThumbnail }.forEach { opt ->
                     if (seen.add(opt.url)) finalOptions.add(opt)
                 }
 
-                // Add HD image/thumbnail options at bottom
                 val coverUrl = foundImages.firstOrNull().orEmpty().ifBlank { capturedThumb }
                 if (coverUrl.startsWith("http") && seen.add(coverUrl)) {
                     finalOptions.add(
@@ -936,7 +1193,8 @@ class TurboSaverController(
                             extension = "jpg",
                             mimeType = "image/jpeg",
                             isThumbnail = finalOptions.isNotEmpty(),
-                            headers = capturedHeaders.toMap()
+                            headers = capturedHeaders.toMap(),
+                            allowCookieFallback = true
                         )
                     )
                 } else {
@@ -1005,7 +1263,6 @@ class TurboSaverController(
               var out = {videos:[], audios:[], images:[], title:""};
               try {
                 out.title = document.title || "";
-                // Mute and nudge playback so Chromium fetches real MP4/googlevideo URLs immediately
                 var vids = document.querySelectorAll('video');
                 for (var i = 0; i < vids.length; i++) {
                   var v = vids[i];
@@ -1019,11 +1276,9 @@ class TurboSaverController(
                   }
                   if (v.paused) { try { v.play().catch(function(){}); } catch(e){} }
                 }
-                // Click play button for Instagram/YouTube overlays
                 var playBtn = document.querySelector('.EmbeddedMediaPlayButton, [aria-label="Play"], .ytp-large-play-button, button[aria-label*="Play"]');
                 if (playBtn && vids.length === 0) { try { playBtn.click(); } catch(e){} }
 
-                // Check YouTube ytInitialPlayerResponse for direct muxed MP4 + audio
                 if (window.ytInitialPlayerResponse && window.ytInitialPlayerResponse.streamingData) {
                   var sd = window.ytInitialPlayerResponse.streamingData;
                   if (window.ytInitialPlayerResponse.videoDetails && window.ytInitialPlayerResponse.videoDetails.title) {
@@ -1041,7 +1296,6 @@ class TurboSaverController(
                   }
                 }
 
-                // Check OG meta tags & inline HTML video URLs
                 var ogv = document.querySelector('meta[property="og:video"], meta[property="og:video:secure_url"]');
                 if (ogv && ogv.content && ogv.content.indexOf('http') === 0) out.videos.push(ogv.content);
                 var ogi = document.querySelector('meta[property="og:image"]');
@@ -1118,7 +1372,6 @@ class TurboSaverController(
         sniffPollRunnable = poll
         mainHandler.postDelayed(poll, 1400)
 
-        // Stage 2 for Instagram: if /embed/captioned/ didn't yield MP4 within 5.5s, try the real post URL with user cookies
         if (isInstagram && !forceMainPageFirst && startUrl != baseResult.sourceUrl) {
             val stage2 = Runnable {
                 if (finished || token != activeResolveToken || triedSecondStage) return@Runnable
@@ -1133,7 +1386,6 @@ class TurboSaverController(
             mainHandler.postDelayed(stage2, 5500)
         }
 
-        // Hard timeout so UI never hangs forever
         val timeout = Runnable {
             if (!finished && token == activeResolveToken) finishSniff()
         }
